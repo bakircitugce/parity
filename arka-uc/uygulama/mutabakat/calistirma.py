@@ -1,0 +1,151 @@
+"""
+Günün mutabakatını çalıştırma (T-15) — günün dosyaları → okuma → doğrulama → kapsam → karşılaştırma → kayıt. Gün = şirket + tarih.
+
+- Hepsi TEK veritabanı işleminde: okunanlar saklanır, günün önceki çalıştırması geçersiz olur, sonuçlar ve denetim kaydı
+  yazılır. Çağıran işlemi kaydeder; hata olursa hiçbir iz kalmaz.
+- Rapor yoksa, aynı güne iki rapor varsa ya da beklenen hesap listesi boşsa açık hata (KapsamHatasi); gün başlamaz.
+- Hazine ve Muhasebe OK'si olmadan gün başlamaz (`ok_eksik`); son onayla kapanmış gün yeniden çalıştırılmaz (`gun_kapali`).
+- `yeniden_hesapla`: ayar ya da hesap listesi değişince kapanmamış günler (bütün şirketlerin) kendiliğinden yeniden hesaplanır;
+  hesaplanamayan günün sonucu geçersiz bırakılır (eski ayarla çıkmış sonuç geçerli görünmesin).
+- `sonraki_gunleri_yenile`: bir günün dosyası, belge seçimi değişince ya da gün yeniden çalıştırılınca, o belgelerin en eski
+  ekstre tarihinden SONRAKİ öteki açık günler (aynı şirketin, geçerli sonucu olanlar) yeniden hesaplanır — sürekliliği bu
+  belgelere dayanan gün, dosyanın bağlandığı günden önce de olabilir (GPT S5, Y2). Kapanmış gün dokunulmaz kalır.
+- Sonucu etkileyen ayarlar (tolerans, tarih bazı, kesim saati) ve kullanılan dosyaların özetleri çalıştırmayla birlikte
+  saklanır: sonuç hangi ayar ve hangi dosyalarla çıktı, sonradan gösterilebilir.
+- Günün dosyaları okuma önizlemesiyle AYNI yoldan okunur (okuma.py); aynı adlı iki dosyanın adına numarası eklenir.
+- Çatışan belgede insanın seçimi (T-17, gun_secimi): o hesap-gün için yalnız seçilen dosyanın ekstresi karşılaştırmaya
+  girer; ötekiler "seçimle dışarıda" uyarısıyla gösterilir.
+- Şirket (T-36): beklenen liste yalnız günün şirketinin hesaplarıdır. Günün dosyalarında ÖTEKİ şirketin hesabına ait ekstre ya
+  da rapor satırı varsa (karışık gelen e-posta, bütün şirketleri içeren T-Base dökümü) karşılaştırmaya girmez;
+  `baska_sirketin_hesabi` uyarısıyla görünür — "listede olmayan hesap" sanılmaz, sessizce de düşmez.
+- İşlem mutabakatı (T-42a; ayar ISLEM_MUTABAKATI, istek boyunca islem_ayari.py): açıkken günlük karşılaştırmadan SONRA günün vadeli
+  listesi AYNI GunSonucu'yla karşılaştırılır (islem_adimi.py) ve aynı işlemde yazılır (islem_saklama.py); uyarıları çalıştırmanın
+  uyarılarına, sayıları denetim kaydına girer. Liste yoksa, birden çok ya da okunamamışsa gün DURMAZ. Kapalıyken hiçbir şey değişmez.
+  Bayrak bir kez okunur ve okumaya da verilir: çalıştırmanın okuduğu liste ile karşılaştırdığı liste aynı kalır.
+"""
+
+from __future__ import annotations
+
+from dataclasses import replace
+
+import psycopg
+
+from .. import denetim, ilerleme, islem_ayari
+from ..kullanicilar import Kullanici
+from . import saklama
+from .gun import Gun
+from .gun_durumu import EKIPLER, calismayi_bozar, gecerli_oklar, gun_kapali_mi, gunu_kilitle
+from .islem_adimi import vadeli_adimi
+from .islem_saklama import sakla as islemleri_sakla
+from .kapsam import KapsamHatasi, Uyari, baska_sirketin_satirlari_uyarisi, eslesmeyen_uyarisi, kapsam_kur
+from .karsilastirma import GunSonucu, karsilastir
+from .okuma import gunu_oku
+
+
+def calistir(bag: psycopg.Connection, gun: Gun, kullanici: Kullanici, adres: str = "",
+             neden: str = "yeniden çalıştırıldı") -> tuple[int, GunSonucu]:
+    """Günün mutabakatı; (çalıştırma numarası, sonuç). Kaydetme (commit) çağıranın işidir."""
+    ilerleme.basla(gun, "calistirma")  # T-59: ekran adımları canlı görür; hata olursa da kayıt "tamamlandı"ya çekilir
+    try:
+        return _calistir(bag, gun, kullanici, adres, neden)
+    finally:
+        ilerleme.bitir(gun)
+
+
+def _calistir(bag: psycopg.Connection, gun: Gun, kullanici: Kullanici, adres: str, neden: str) -> tuple[int, GunSonucu]:
+    gunu_kilitle(bag, gun)  # T-28: kapanış denetimi ile yeni sonuç arasına son onay giremesin
+    if gun_kapali_mi(bag, gun):
+        raise KapsamHatasi("gun_kapali", f"{gun.sirket_kodu} {gun.tarih:%d.%m.%Y} son onayla kapandı; yeniden çalıştırılamaz")
+    eksik = [e for e in EKIPLER if e not in gecerli_oklar(bag, gun)]
+    if eksik:
+        raise KapsamHatasi("ok_eksik", "OK bekleniyor: " + ", ".join({"hazine": "Hazine", "muhasebe": "Muhasebe"}[e] for e in eksik))
+    hesaplar = saklama.beklenen_hesaplar(bag, gun.sirket_id)
+    if not hesaplar:
+        raise KapsamHatasi("hesap_listesi_bos", f"{gun.sirket_kodu} için beklenen hesap listesi boş; önce hesaplar eklenmeli")
+    islem = islem_ayari.acik_mi()  # T-42a: bir kez okunur, okumaya da verilir (dosya başı)
+    okuma = gunu_oku(bag, gun, islem_listesi=islem)
+    raporlar, belgeler = okuma.raporlar(), okuma.belgeler()
+    secim = dict(bag.execute("SELECT iban, dosya_id FROM gun_secimi WHERE sirket_id = %s AND tarih = %s", (gun.sirket_id, gun.tarih)).fetchall())
+    tarih = gun.tarih
+    disarida = [b for d, _, b in belgeler if b.ekstre.iban in secim and b.ekstre.tarih == tarih and d != secim[b.ekstre.iban]]
+    # Öteki şirketlerin hesapları karşılaştırmaya girmez; uyarı olarak görünür (T-36)
+    baskasinin = saklama.baska_sirketlerin_hesaplari(bag, gun.sirket_id)
+    baska_belgeler = [b for _, _, b in belgeler if b.ekstre.iban in baskasinin and b not in disarida]
+    uyarilar = [Uyari("secimle_disarida", f"{b.dosya} ({b.ekstre.iban})") for b in disarida]
+    uyarilar += [Uyari("baska_sirketin_hesabi", f"{b.dosya} ({b.ekstre.iban} → {baskasinin[b.ekstre.iban]})") for b in baska_belgeler]
+    # T-48: hesaba bağlanamayan ekstre (hesap no listede yok ya da birden çok hesaba düşüyor) karşılaştırmaya girmez, insana düşer.
+    # Bu iki uyarının ayrıntısı kalıp + değerle kurulur: İngilizce ekranda ve raporda Türkçe parça kalmasın (T-96, kapsam.Uyari)
+    uyarilar += [eslesmeyen_uyarisi(ad, e.ekstre, e.durum, e.adaylar) for ad, e in okuma.eslesmeyenler()]
+    suzulmus_raporlar = []
+    for ad, okunan, _ in raporlar:
+        baska_satirlar = [s for s in okunan.satirlar if s.iban in baskasinin]
+        if baska_satirlar:
+            for kod in sorted({baskasinin[s.iban] for s in baska_satirlar}):
+                uyarilar.append(baska_sirketin_satirlari_uyarisi(ad, kod, sum(1 for s in baska_satirlar if baskasinin[s.iban] == kod)))
+            okunan = replace(okunan, satirlar=tuple(s for s in okunan.satirlar if s.iban not in baskasinin))
+        suzulmus_raporlar.append((ad, okunan))
+    kapsam = kapsam_kur(tarih, hesaplar, suzulmus_raporlar, [b for _, _, b in belgeler if b not in disarida and b not in baska_belgeler],
+                        okuma.okunamayanlar())
+    kapsam = replace(kapsam, uyarilar=kapsam.uyarilar + tuple(uyarilar))
+    tolerans, tarih_bazi, kesim_saati, onay_kademesi = bag.execute("SELECT tolerans, tarih_bazi, kesim_saati, onay_kademesi FROM ayarlar").fetchone()
+    ilerleme.adim(gun, "karsilastiriliyor", hesap=len(hesaplar))
+    sonuc = karsilastir(kapsam, tolerans)
+    vadeli = vadeli_adimi(okuma.islem_listeleri(), sonuc, baskasinin) if islem else None  # AYNI GunSonucu (yatirim.py)
+    if vadeli is not None:
+        sonuc = replace(sonuc, uyarilar=sonuc.uyarilar + vadeli.uyarilar)
+    ilerleme.adim(gun, "kaydediliyor", hesap=len(hesaplar))
+
+    hesap_no = {h.iban: h.kimlik for h in hesaplar if h.kimlik is not None}
+    rapor_ad, rapor_okuma, rapor_dosya = next(r for r in raporlar if r[0] == sonuc.rapor_dosyasi)
+    rapor_no = saklama.raporu_sakla(bag, rapor_dosya, rapor_okuma, hesap_no)
+    ekstre_no = {id(belge): saklama.ekstreyi_sakla(bag, dosya_id, sira, belge, hesap_no) for dosya_id, sira, belge in belgeler}
+    ayar = {"tolerans": f"{tolerans:f}", "tarih_bazi": tarih_bazi, "kesim_saati": kesim_saati.strftime("%H:%M"),
+            "onay_kademesi": onay_kademesi}  # T-62: çalıştırma kendi onay zincirini taşır
+    calisma = saklama.calismayi_kaydet(bag, gun, sonuc, ayar, okuma.ozetler(), kullanici.id, rapor_no, ekstre_no, neden)
+    if vadeli is not None:
+        islemleri_sakla(bag, calisma, vadeli, ekstre_no)
+    denetim.yaz(bag, "mutabakat_calistirildi", kullanici_id=kullanici.id, kullanici_adi=kullanici.kullanici_adi, nesne=f"calisma:{calisma}",
+                ayrinti={**gun.denetim(), "rapor": rapor_ad, "dosya_sayisi": len(okuma.dosyalar), "sayilar": sonuc.sayilar(), "ayarlar": ayar,
+                         **({"islem_sayilari": {"vadeli": vadeli.sayilar()}} if vadeli is not None else {})},
+                adres=adres)
+    return calisma, sonuc
+
+
+def _gecerli_gunler(bag: psycopg.Connection, kosul: str = "", parametreler: tuple = ()) -> list[Gun]:
+    """Geçerli sonucu olan günler (şirketleriyle), tarih sırasıyla; `kosul` ek süzgeç (AND ile başlar)."""
+    return [Gun(s, k, t) for s, k, t in bag.execute(
+        "SELECT c.sirket_id, s.kod, c.tarih FROM mutabakat_calismasi c JOIN sirket s ON s.id = c.sirket_id "
+        f"WHERE c.durum = 'gecerli' {kosul} ORDER BY c.tarih, s.kod", parametreler).fetchall()]
+
+
+def yeniden_hesapla(bag: psycopg.Connection, neden: str, kullanici: Kullanici, adres: str = "") -> list[Gun]:
+    """Geçerli sonucu olan ve kapanmamış günleri (bütün şirketler) tarih sırasıyla yeniden hesaplar; hesaplananlar."""
+    return [g for g in _gecerli_gunler(bag) if not gun_kapali_mi(bag, g) and gunu_yenile(bag, g, neden, kullanici, adres)]
+
+
+def sonraki_gunleri_yenile(bag: psycopg.Connection, gun: Gun, neden: str, kullanici: Kullanici, adres: str = "",
+                           esik: object = None) -> list[Gun]:
+    """Bu günün belgelerine bağlı öteki açık günleri (aynı şirketin) yeniden hesaplar: `esik`ten (belgelerin en eski ekstre
+    tarihi; verilmezse bu gün) SONRAKİ, geçerli sonucu olan, kapanmamış günler — bu günün kendisi hariç, tarih sırasıyla.
+    🔴 GPT Y2 (27.09.2026): dosyanın bağlandığı gün değil, içindeki ekstrenin tarihi belirleyicidir (23 tarihli ekstre 25'e
+    yüklenmişse 24 etkilenir); önceden yalnız 25'ten sonraki günlere bakılıyordu."""
+    baslangic = min(esik, gun.tarih) if esik else gun.tarih  # type: ignore[type-var]
+    gunler = _gecerli_gunler(bag, "AND c.sirket_id = %s AND c.tarih > %s AND c.tarih <> %s", (gun.sirket_id, baslangic, gun.tarih))
+    return [g for g in gunler if gunu_yenile(bag, g, neden, kullanici, adres)]
+
+
+def gunu_yenile(bag: psycopg.Connection, gun: Gun, neden: str, kullanici: Kullanici, adres: str = "") -> bool:
+    """Günü yeniden hesaplar; hesaplanamazsa (OK eksik, rapor yok…) eski sonucu geçersiz bırakır. Hesaplandıysa True.
+
+    🔴 T-28: gün, listeye alındıktan sonra (başka bir işlemde son onayla) kapanmış olabilir. Kilit alınıp yeniden bakılır:
+    kapandıysa dokunulmaz — yoksa "hesaplanamadı" diye kapanmış günün sonucu geçersiz kılınırdı.
+    """
+    gunu_kilitle(bag, gun)
+    if gun_kapali_mi(bag, gun):
+        return False
+    try:
+        calistir(bag, gun, kullanici, adres, neden)
+        return True
+    except KapsamHatasi:
+        calismayi_bozar(bag, gun, neden)  # hesaplanamadı: eski girdilerle çıkmış sonuç geçerli kalmasın
+        return False

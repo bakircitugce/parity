@@ -1,0 +1,23 @@
+{
+  "urunAdi": "Parity",
+  "tanim": {
+    "tr": "eşitlik, denklik; SAP, T-Base ve bankanın aynı bakiyeyi göstermesi",
+    "en": "equality; when SAP, T-Base and the bank show the same balance"
+  },
+  "altBilgi": {
+    "tr": "PMI Türkiye · Finans — yalnız iç kullanım",
+    "en": "PMI Türkiye · Finance — internal use only"
+  },
+  "slogan": {
+    "tr": "It all adds up.",
+    "en": "It all adds up."
+  },
+  "kurumAdi": "PMI",
+  "logo": "/marka/logo.png",
+  "acilisVideo": "/marka/acilis.mp4",
+  "renkler": {
+    "ana": "#0B2545",
+    "anaKoyu": "#071A33",
+    "vurgu": "#2F7FD8"
+  }
+}

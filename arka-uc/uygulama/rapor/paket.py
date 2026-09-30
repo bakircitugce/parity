@@ -1,0 +1,109 @@
+"""
+Kanıt paketi (ZIP) — denetçiye "bu sonuç hangi dosyalardan, hangi ayarlarla, kimlerin onayıyla çıktı?" sorusunun cevabı.
+
+İçerik (tanımlı liste, test edilir):
+  OKUBENI.txt           paketin anlatımı ve özetlerin nasıl denetleneceği
+  icindekiler.json      gün, çalıştırma, ayarlar, onaylar, OK'ler, dosyalar ve pakette her parçanın SHA-256 özeti
+  rapor.xlsx            günün mutabakat raporu (işlem mutabakatı açıkken Investment / Loan / FX sayfalarıyla; OKUBENI onları da sayar)
+  sonuclar.csv          sonuç tablosu (UTF-8, noktalı virgül, tutarlar 1234.56)
+  denetim_kaydi.csv     o güne ait denetim kaydı (kim, ne zaman, ne yaptı)
+  kaynak/<no>_<ad>      günün kaynak dosyaları, yüklendiği gibi (özetleri icindekiler.json'da ve raporda)
+Bütün zaman damgaları çalıştırmanın zamanıdır; aynı çalıştırma için paket bayt bayt aynıdır. Kişiler kullanıcı adıyla yazılır (değişmez).
+🔴 T-57 denetimi (29.09): onaylayanın ad soyadı (profilden her an değişebilir) içindekiler.json'a canlı giriyordu; kişi adını
+değiştirince kapanmış günün paketi başka baytlarla iniyordu. Bilinen açık (T-57 keşfi, ayrı iş): şirket ve banka adı hâlâ canlı
+tablodan gelir; ana liste yeniden yüklenip bu adlar değişirse paket de değişir.
+"""
+
+from __future__ import annotations
+
+import csv
+import hashlib
+import io
+import json
+import zipfile
+
+from .. import __version__
+from .excel import excel_olustur
+from .islem_etiketleri import ISLEM_SAYFALARI
+from .stil import Marka
+from .veri import RaporVerisi
+
+OKUBENI = """Parity — kanıt paketi
+
+Bu paket bir günün banka mutabakatının kanıtıdır.
+- rapor.xlsx: günün mutabakat raporu ({sayfalar}).
+- sonuclar.csv: aynı sonuç tablosu, makinece okunur biçimde.
+- denetim_kaydi.csv: o güne ait bütün işlemler (kim, ne zaman, ne yaptı).
+- kaynak/: sonuçların çıktığı dosyalar, yüklendiği gibi.
+- icindekiler.json: her parçanın SHA-256 özeti. Bir dosyanın değişmediğini denetlemek için:
+    Windows:  certutil -hashfile <dosya> SHA256
+    Linux:    sha256sum <dosya>
+  Çıkan değer icindekiler.json'daki değerle aynı olmalı.
+"""
+
+
+_SAYFALAR = "Özet, Sonuçlar, Dosyalar, Daily Transactions"
+
+
+def okubeni(veri: RaporVerisi) -> str:
+    """Paketin anlatımı; rapordaki sayfaları olduğu gibi sayar. İşlem mutabakatı (T-42) açıkken raporda Investment / Loan / FX
+    sayfaları da var; kapalıyken metin bugünküyle aynı (paket bayt bayt aynı kalsın)."""
+    sayfalar = ", ".join((_SAYFALAR, *ISLEM_SAYFALARI)) if veri.islemler is not None else _SAYFALAR
+    return OKUBENI.format(sayfalar=sayfalar)
+
+
+def _csv(satirlar: list[list[object]]) -> bytes:
+    akis = io.StringIO()
+    csv.writer(akis, delimiter=";", lineterminator="\r\n").writerows(satirlar)
+    return akis.getvalue().encode("utf-8-sig")
+
+
+def _sonuclar_csv(veri: RaporVerisi) -> bytes:
+    baslik = ["hesap", "iban", "para_birimi", "sap", "tbase", "banka", "fark_banka_sap", "fark_banka_tbase", "fark_tbase_sap",
+              "sonuc", "tutmayan", "neden", "rapor_satiri", "ekstre_dosyasi", "kapanis_hucresi"]
+    govde = [[s["hesap"]["ad"], s["hesap"]["iban"], s["hesap"]["paraBirimi"], s["sap"] or "", s["tbase"] or "", s["banka"] or "",  # type: ignore[index]
+              s["farklar"]["bankaSap"] or "", s["farklar"]["bankaTbase"] or "", s["farklar"]["tbaseSap"] or "", s["sonuc"],  # type: ignore[index]
+              s["tutmayan"], s["sebep"], s["kaynak"]["raporSatiri"] or "", s["kaynak"]["ekstreDosyasi"] or "",  # type: ignore[index]
+              s["kaynak"]["kapanisHucresi"] or ""] for s in veri.sonuclar]  # type: ignore[index]
+    return _csv([baslik, *govde])
+
+
+def _denetim_csv(satirlar: list[tuple[object, ...]]) -> bytes:
+    govde = [[z.isoformat(), k, e, n, json.dumps(a, ensure_ascii=False, sort_keys=True), adres]  # type: ignore[union-attr]
+             for z, k, e, n, a, adres in satirlar]
+    return _csv([["zaman", "kullanici", "eylem", "nesne", "ayrinti", "adres"], *govde])
+
+
+def _guvenli_ad(ad: str) -> str:
+    return "".join("_" if ch in '\\/:*?"<>|' else ch for ch in ad)
+
+
+def paket_olustur(veri: RaporVerisi, kaynaklar: list[tuple[int, str, bytes]], denetim: list[tuple[object, ...]],
+                  logo: bytes | None = None, marka: Marka | None = None) -> bytes:
+    """Kanıt paketinin baytları. `logo`: raporun kurum logosu (T-41); `marka`: raporun renkleri (T-57). İkisi de indirilen
+    Türkçe raporla aynı verilir: paketteki rapor.xlsx indirilen raporla bayt bayt aynıdır."""
+    parcalar: dict[str, bytes] = {
+        "OKUBENI.txt": okubeni(veri).encode("utf-8"),
+        "rapor.xlsx": excel_olustur(veri, "tr", logo, marka),
+        "sonuclar.csv": _sonuclar_csv(veri),
+        "denetim_kaydi.csv": _denetim_csv(denetim),
+        **{f"kaynak/{no}_{_guvenli_ad(ad)}": icerik for no, ad, icerik in kaynaklar},
+    }
+    icindekiler = {
+        "urun": "Parity", "surum": __version__, "tarih": veri.tarih.isoformat(),
+        "sirket": {"kod": veri.sirket_kodu, "ad": veri.sirket_adi},
+        "calisma": {k: veri.calisma[k] for k in ("id", "baslatildi", "baslatan", "raporDosyasi", "ayarlar", "sayilar")},
+        "durum": "kapandi" if veri.kapali else "onay_bekliyor", "oklar": veri.oklar,
+        "onaylar": [{k: v for k, v in o.items() if k != "adSoyad"} for o in veri.onay["verilen"]],  # type: ignore[union-attr]
+        "secimler": veri.secimler,
+        "dosyalar": [{k: d[k] for k in ("id", "ad", "tur", "bicim", "boyut", "ozet")} for d in veri.dosyalar],
+        "icerik": [{"ad": ad, "sha256": hashlib.sha256(icerik).hexdigest(), "boyut": len(icerik)} for ad, icerik in sorted(parcalar.items())],
+    }
+    parcalar["icindekiler.json"] = json.dumps(icindekiler, ensure_ascii=False, indent=2, sort_keys=True, default=str).encode("utf-8")
+    cikti = io.BytesIO()
+    with zipfile.ZipFile(cikti, "w", zipfile.ZIP_DEFLATED) as arsiv:
+        for ad in sorted(parcalar):
+            bilgi = zipfile.ZipInfo(ad, date_time=veri.zaman.timetuple()[:6])
+            bilgi.compress_type, bilgi.create_system, bilgi.external_attr = zipfile.ZIP_DEFLATED, 3, 0o644 << 16
+            arsiv.writestr(bilgi, parcalar[ad])
+    return cikti.getvalue()

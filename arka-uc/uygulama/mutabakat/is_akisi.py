@@ -1,0 +1,93 @@
+"""
+Onay yolunda iş akışı (T-27) — notla geri gönderme ve kişinin "bana gelenler" listesi. Gün = şirket + tarih (T-36).
+
+Geri gönderme:
+- Yalnız sırası gelen kademe (kontrol eden ya da onaylayan) geri gönderir; hazırlayan kendine, yönetici hiç gönderemez.
+  Not zorunludur (neden geri gönderildiği yazılmadan iş dönmez).
+- İstek kişinin ekranda gördüğü çalıştırmanın numarasını taşır; değiştiyse 409 sonuc_degisti (GPT S2).
+- Etkisi: o çalıştırma geçersiz olur (gun_durumu.calismayi_bozar) — verilmiş onayları onunla düşer, kayıtları geçmişte kalır.
+  OK'ler yerinde kalır (dosyalar değişmedi): hazırlayan düzeltip (dosya, seçim) karşılaştırmayı yeniden çalıştırır, onay yolu
+  baştan akar. Kim, hangi kademe, hangi not, ne zaman: geri_gonderme tablosu (yalnız eklenir) ve denetim kaydı.
+- Günün ekranı "geri gönderildi" notunu, günün SON çalıştırması geri gönderilen çalıştırmaysa gösterir (sonra yeniden
+  çalıştırıldıysa ya da başka nedenle bozulduysa göstermez).
+Bana gelenler:
+- Kontrol eden / onaylayan: sırası kendi rolünde olan açık günler ("onay_bekliyor").
+- Hazırlayan: sırası hazırlayanda olan günler (onaylayıp kontrole gönderecek) ve geri gönderilen günler ("geri_gonderildi").
+- Yönetici finansal onay vermez; yalnız geri gönderilenleri görür (yeniden çalıştırabilir).
+- Liste kişinin görebildiği şirketlerle sınırlıdır; her iş şirket koduyla gelir (ekran o şirkete geçip günü açar).
+"""
+
+from __future__ import annotations
+
+import psycopg
+
+from .. import denetim
+from ..hatalar import UygulamaHatasi
+from ..kullanicilar import Kullanici
+from .gun import Gun
+from .gun_durumu import calismayi_bozar, gecerli_calisma, gunu_kilitle
+from .onaylar import KADEMELER, gorulen_mi, onay_durumu
+
+
+def son_geri_gonderme(bag: psycopg.Connection, gun: Gun) -> dict[str, object] | None:
+    """Günün son çalıştırması geri gönderildiyse notu; değilse None."""
+    satir = bag.execute(
+        "SELECT g.calisma_id, g.kademe, k.kullanici_adi, k.ad_soyad, g.aciklama, g.gonderildi FROM geri_gonderme g "
+        "JOIN mutabakat_calismasi c ON c.id = g.calisma_id JOIN kullanici k ON k.id = g.gonderen_id "
+        "WHERE c.sirket_id = %s AND c.tarih = %s ORDER BY g.id DESC LIMIT 1", (gun.sirket_id, gun.tarih)).fetchone()
+    if satir is None:
+        return None
+    son = bag.execute("SELECT id FROM mutabakat_calismasi WHERE sirket_id = %s AND tarih = %s ORDER BY id DESC LIMIT 1",
+                      (gun.sirket_id, gun.tarih)).fetchone()
+    if son is None or son[0] != satir[0]:
+        return None
+    _, kademe, ad, tam_ad, aciklama, zaman = satir
+    return {"kademe": kademe, "kullaniciAdi": ad, "adSoyad": tam_ad, "aciklama": aciklama, "gonderildi": zaman.isoformat()}
+
+
+def geri_gonder(bag: psycopg.Connection, gun: Gun, kullanici: Kullanici, aciklama: str, adres: str = "", *,
+                gorulen_calisma: int) -> dict[str, object]:
+    """Kişinin gördüğü çalıştırmayı (günün geçerli çalıştırmasıysa) notla geri gönderir."""
+    gunu_kilitle(bag, gun)  # T-28: aynı anda gelen son onay günü kapattıysa geri gönderme onu açamasın
+    calisma = gecerli_calisma(bag, gun)
+    if calisma is None:
+        raise UygulamaHatasi(404, "calisma_yok", "Bu gün için geri gönderilecek bir sonuç yok")
+    gorulen_mi(calisma, gorulen_calisma)  # GPT S2: görülmemiş yeni sonuç geri gönderilmez
+    siradaki = onay_durumu(bag, calisma)["siradaki"]
+    if siradaki is None:
+        raise UygulamaHatasi(409, "onay_tamam", "Bu gün son onayla kapandı")
+    if siradaki == KADEMELER[0] or kullanici.rol != siradaki:
+        raise UygulamaHatasi(403, "yetki_yok", "Geri göndermeyi yalnız sırası gelen kontrol eden ya da onaylayan yapar")
+    not_ = aciklama.strip()
+    if not not_:
+        raise UygulamaHatasi(422, "not_gerekli", "Geri gönderirken neden yazılmalı")
+    bag.execute("INSERT INTO geri_gonderme (calisma_id, gonderen_id, kademe, aciklama) VALUES (%s, %s, %s, %s)",
+                (calisma, kullanici.id, siradaki, not_[:1000]))
+    denetim.yaz(bag, "geri_gonderildi", kullanici_id=kullanici.id, kullanici_adi=kullanici.kullanici_adi, nesne=f"calisma:{calisma}",
+                ayrinti={**gun.denetim(), "kademe": siradaki, "aciklama": not_[:1000]}, adres=adres)
+    calismayi_bozar(bag, gun, f"geri gönderildi ({siradaki})")
+    return {**gun.disari(), "geriGonderme": son_geri_gonderme(bag, gun)}
+
+
+def gelen_isler(bag: psycopg.Connection, kullanici: Kullanici, sirket_idleri: list[int]) -> list[dict[str, object]]:
+    """Kullanıcının üzerindeki işler (verilen şirketlerde), yeniden eskiye."""
+    isler: list[dict[str, object]] = []
+    if kullanici.rol in KADEMELER:
+        for sirket_id, kod, tarih, calisma, baslatildi in bag.execute(
+                "SELECT c.sirket_id, s.kod, c.tarih, c.id, c.baslatildi FROM mutabakat_calismasi c JOIN sirket s ON s.id = c.sirket_id "
+                "WHERE c.durum = 'gecerli' AND c.sirket_id = ANY(%s) ORDER BY c.tarih DESC, s.kod", (sirket_idleri,)).fetchall():
+            durum = onay_durumu(bag, calisma)
+            if durum["siradaki"] == kullanici.rol and all(v["kullaniciAdi"] != kullanici.kullanici_adi for v in durum["verilen"]):  # type: ignore[union-attr]
+                sayilar = dict(bag.execute("SELECT sonuc, count(*) FROM mutabakat WHERE calisma_id = %s GROUP BY sonuc", (calisma,)).fetchall())
+                isler.append({"tarih": tarih.isoformat(), "sirket": kod, "tur": "onay_bekliyor", "kademe": durum["siradaki"],
+                              "zaman": baslatildi.isoformat(), "sayilar": sayilar, "verilen": durum["verilen"], "geriGonderme": None})
+    if kullanici.rol in ("hazirlayan", "yonetici"):
+        gunler = [Gun(s, k, t) for s, k, t in bag.execute(
+            "SELECT DISTINCT c.sirket_id, s.kod, c.tarih FROM geri_gonderme g JOIN mutabakat_calismasi c ON c.id = g.calisma_id "
+            "JOIN sirket s ON s.id = c.sirket_id WHERE c.sirket_id = ANY(%s)", (sirket_idleri,)).fetchall()]
+        for gun in gunler:
+            geri = son_geri_gonderme(bag, gun)
+            if geri is not None:
+                isler.append({"tarih": gun.tarih.isoformat(), "sirket": gun.sirket_kodu, "tur": "geri_gonderildi", "kademe": geri["kademe"],
+                              "zaman": geri["gonderildi"], "sayilar": {}, "verilen": [], "geriGonderme": geri})
+    return sorted(isler, key=lambda i: (str(i["tarih"]), str(i["zaman"]), str(i["sirket"])), reverse=True)
