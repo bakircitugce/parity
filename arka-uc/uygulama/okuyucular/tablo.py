@@ -25,8 +25,8 @@ import csv
 import io
 import re
 import zipfile
-from collections.abc import Iterable
-from datetime import date, datetime
+from collections.abc import Iterable, Mapping
+from datetime import date, datetime, time, timedelta
 from decimal import Decimal, InvalidOperation
 from xml.etree import ElementTree
 
@@ -34,6 +34,7 @@ from openpyxl import load_workbook
 
 from .. import para
 from ..metin import metin_coz
+from .teknik_hata import teknik_hata
 
 _TR_TARIH = re.compile(r"(\d{2})\.(\d{2})\.(\d{4})")
 _ISO_TARIH = re.compile(r"(\d{4})-(\d{2})-(\d{2})")
@@ -43,12 +44,12 @@ class OkumaHatasi(ValueError):
     """Dosya ya da hücre okunamadı. `kod`: dosya · baslik · tutar · tarih · formul · deger · bakiye_yok (belge kapanış yazmıyor) ·
     vade_gunu (T-Base vadeli listesinde başka güne ait satır). Her kodun iki dilde başlığı aciklama_uyari.OKUMA_HATASI'nda.
     `satir`: hatanın belgedeki satırı, biliniyorsa (T-122: çok hesaplı belgede okunamayan hesabın uyarısı "hangi satır" der); okuyucu
-    vermezse None — cümle (`mesaj`) satırı zaten söylüyor olabilir."""
+    vermezse None — cümle (`mesaj`) satırı zaten söylüyor olabilir. `kalip`, `degerler`: teknik hatada cümlenin kaynağı (T-102)."""
 
-    def __init__(self, kod: str, mesaj: str, satir: int | None = None) -> None:
+    def __init__(self, kod: str, mesaj: str, satir: int | None = None, *, kalip: str = "",
+                 degerler: Mapping[str, object] | None = None) -> None:
         super().__init__(mesaj)
-        self.kod = kod
-        self.satir = satir
+        self.kod, self.satir, self.kalip, self.degerler = kod, satir, kalip, dict(degerler or {})
 
 
 class _Hesaplanmamis:
@@ -155,7 +156,7 @@ def _excel_satirlari(icerik: bytes) -> list[list[object]]:
     except Exception as hata:  # bozuk ya da Excel olmayan dosya — ya da openpyxl'in açamadığı sade bir SpreadsheetML (Ziraat, T-52)
         yalin = _yalin_xlsx_satirlari(icerik)
         if yalin is None:
-            raise OkumaHatasi("dosya", f"Excel dosyası açılamadı: {type(hata).__name__}") from None
+            raise teknik_hata("xlsx_acilamadi", hata) from None  # T-102: istisnanın adı günlükte, cümlede değil
         return yalin
     ham = _ham_sayilar(icerik)
     try:
@@ -233,7 +234,7 @@ def _csv_satirlari(metin: str) -> list[list[object]]:
     try:
         return [list(satir) for satir in csv.reader(io.StringIO(metin), delimiter=ayrac)]
     except csv.Error as hata:  # ör. tek satırlık dev metin: alan sınırı aşıldı — tablo değil, açık hata (500 değil)
-        raise OkumaHatasi("dosya", f"metin dosyası tablo olarak okunamadı: {hata}") from None
+        raise teknik_hata("csv_tablo_degil", hata) from None  # T-102: ayrıştırıcının İngilizce iletisi günlükte
 
 
 def bos_mu(deger: object) -> bool:
@@ -338,7 +339,8 @@ def tutar_hucresi(deger: object, bicim: str) -> Decimal | None:
             return para.tutar_coz(deger, None if bicim == "belirsiz" else bicim)  # type: ignore[arg-type]
     except para.TutarHatasi as hata:
         raise OkumaHatasi("tutar", f"tutar okunamadı ({hata.kod}): {hata}") from None
-    raise OkumaHatasi("tutar", f"tutar hücresinde beklenmeyen değer: {type(deger).__name__}")
+    raise teknik_hata("tutar_tarih_saat" if isinstance(deger, date | time | timedelta) else "tutar_turu_bilinmiyor", kod="tutar",
+                      ayrinti=f"hücrenin türü {type(deger).__name__}")  # T-102: Python'un tür adı günlükte, cümlede değil
 
 
 def tarih_hucresi(deger: object) -> date:

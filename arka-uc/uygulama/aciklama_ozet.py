@@ -28,7 +28,7 @@ SABLONLAR: dict[str, dict[str, str]] = {
         "sayi.ok_notlu": "{sayi} OK ({notlu} tanesinde küçük not)",
         "sayi.fark": "{sayi} fark",
         "sayi.ekstre_yok": "{sayi} ekstre yok",
-        "sayi.beklenmez": "{sayi} ekstre beklenmez",
+        "sayi.beklenmez": "{sayi} payroll",  # T-143: ekrandaki etiket ve Tuğçe'nin kendi Excel'i
         "sayi.raporda_yok": "{sayi} raporda yok",
         "sayi.yanlis_gun": "{sayi} yanlış gün",
         "sayi.mukerrer_belge": "{sayi} mükerrer belge",
@@ -74,7 +74,7 @@ SABLONLAR: dict[str, dict[str, str]] = {
         "sayi.ok_notlu": "{sayi} OK ({notlu} with a small note)",
         "sayi.fark": "{sayi} difference{s}",
         "sayi.ekstre_yok": "{sayi} missing statement{s}",
-        "sayi.beklenmez": "{sayi} no statement expected",
+        "sayi.beklenmez": "{sayi} payroll",
         "sayi.raporda_yok": "{sayi} not in report",
         "sayi.yanlis_gun": "{sayi} wrong date",
         "sayi.mukerrer_belge": "{sayi} duplicate document{s}",

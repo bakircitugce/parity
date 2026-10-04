@@ -5,6 +5,7 @@ Rapor adresleri (T-18) — oturum açmış herkes indirebilir; her indirme denet
   GET /api/gunler/{tarih}/standart.xlsx?sirket=KOD          günün standart Excel'i (T-116): kurumun alışılmış düzeni (rapor/standart.py)
   GET /api/gunler/{tarih}/kanit.zip?sirket=KOD              kanıt paketi (rapor, sonuç CSV, kaynak dosyalar, denetim kaydı, özetler)
   GET /api/pano/donem/rapor.xlsx?bas&son&dil&sirket=KOD    pano dönem raporu (T-69): ekrandaki dönem analiziyle aynı sayılar, logolu
+  GET /api/aylar/{ay}/rapor?dil=tr|en&sirket=KOD           ay raporu (T-90): Aylık mutabakat sayfasıyla aynı gövde (ay_veri.py), logolu
 
 İşlem mutabakatı (T-42) açıkken (ayar ISLEM_MUTABAKATI) günün raporuna ve paketteki rapora Investment / Loan / FX sayfaları
 girer. Gün için geçerli çalıştırma yoksa 404 calisma_yok. Dosya adı: mutabakat_PMPS_2026-09-25.xlsx / kanit_PMPS_2026-09-25.zip.
@@ -25,6 +26,10 @@ Eski kapanış (T-106): üç gün indirmesi de `?calisma=N` alır — yalnız o 
 (mutabakat/kapanislar.kapanisi_bul). İçerik o çalıştırmanın kendi sonuçlarından ve kullandığı dosyalardan, denetim satırları kapanış kaydına
 kadar (rapor/veri.py): kapanışta inen dosyayla aynı baytlar (aynı marka ve sürümle). Verilmezse bugünkü gibi günün geçerli çalıştırması.
 İndirmenin denetim kaydı ?calisma ile istendiğinde ayrıntıda "istenen_calisma" taşır (verilmezse kayıt bugünküyle aynı).
+Ay raporu (T-90): şirket ve ay ay ucuyla (GET /api/aylar/{ay}) aynı çözülür — sıra oturum → şirket → ay (ay_api.ayi_coz: 422
+ay_gecersiz); oturum açmış herkes kendi şirketleri için indirir, ayar yok (pano raporu gibi; ayrıntılı Excel yetkisi bu rapora
+uygulanmaz). Aynı veri → bayt bayt aynı dosya (iç zaman veriden). Denetim kaydı "ay_raporu_indirildi", nesne "ay:KOD:YYYY-AA"; ayrıntıda
+"tarih" YOK: olsaydı ay sonu gününün kanıt paketinin denetim satırlarına girer, kapanışta inen paketle tutmazdı (veri.denetim_satirlari).
 """
 
 from __future__ import annotations
@@ -40,13 +45,16 @@ from fastapi import APIRouter, Depends, Request, Response
 from .. import denetim
 from ..hatalar import UygulamaHatasi
 from ..kullanicilar import Kullanici
+from ..mutabakat.ay_api import ayi_coz
 from ..mutabakat.gun import Gun
 from ..mutabakat.kapanislar import Kapanis, kapanisi_bul
 from ..mutabakat.sorgular import genis_excel_yalniz_yonetici
 from ..oturum import gecerli_kullanici, istemci_adresi
 from ..pano_donem import donem_analizi, donemi_coz
-from ..sirketler import Sirket, gorunen_sirketler, gunu_coz
+from ..sirketler import Sirket, gorunen_sirketler, gunu_coz, secili_sirket
 from ..veritabani import baglanti
+from .ay_excel import ay_excel_olustur
+from .ay_veri import ay_raporu_verisi
 from .etiketler import dil_sec
 from .excel import excel_olustur
 from .paket import paket_olustur
@@ -185,3 +193,20 @@ def pano_raporu(istek: Request, bas: date | None = None, son: date | None = None
                          "ozet": hashlib.sha256(icerik).hexdigest()}, adres=istemci_adresi(istek))
     bag.commit()
     return _indir(icerik, f"pano_{kapsam}_{bas.isoformat()}_{son.isoformat()}.xlsx", XLSX)
+
+
+@yonlendirici.get("/api/aylar/{ay}/rapor")
+def ay_raporu(ay: str, istek: Request, dil: str = "tr", sirket: Sirket = Depends(secili_sirket),
+              kullanici: Kullanici = Depends(gecerli_kullanici), bag: psycopg.Connection = Depends(baglanti)) -> Response:
+    """Ayın Excel raporu (T-90): Özet · Ay sonu · Günler · Açık hesaplar; sayılar ve metinler Aylık mutabakat sayfasının aynı
+    gövdesinden ve ay sonu gününün sonuç satırlarından (ay_veri.py). Şirket bağımlılıkta çözülür (oturum → şirket), ay burada (→ ay);
+    her indirme denetim kaydına yazılır (dosya başı)."""
+    yil, ay_no = ayi_coz(ay)
+    dil = dil_sec(dil)
+    veri = ay_raporu_verisi(bag, sirket, yil, ay_no, dil)
+    icerik = ay_excel_olustur(veri, dil, _logo(istek), _marka(istek))
+    denetim.yaz(bag, "ay_raporu_indirildi", kullanici_id=kullanici.id, kullanici_adi=kullanici.kullanici_adi, nesne=f"ay:{sirket.kod}:{veri.ay_metni}",
+                ayrinti={"sirket": sirket.kod, "ay": veri.ay_metni, "dil": dil, "ozet": hashlib.sha256(icerik).hexdigest()},
+                adres=istemci_adresi(istek))
+    bag.commit()
+    return _indir(icerik, f"aylik_mutabakat_{sirket.kod}_{veri.ay_metni}.xlsx", XLSX)

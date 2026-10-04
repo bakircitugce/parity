@@ -1,6 +1,7 @@
 """
 Gün klasörü (T-135) — Tuğçe'nin düzeni: <kök>/ggaayyyy/EKSTRELER (bankaların e-postaları) ve MAILLER (kendi yazışmaları; belge değil —
-boş açılır). Kök GUN_KLASORU_KOKU (masaüstü paketinde veri kökünün altı; baslat.pyw verir).
+boş açılır). Kök: ekranda seçilen yer (T-135 eki, kok.py; ilk kullanımda sorulur, kalıcı), seçilmediyse GUN_KLASORU_KOKU (masaüstü
+paketinde veri kökünün altı; baslat.pyw verir — ekrandaki sorunun önerisi de odur).
 
 - Aynı düzeni elle klasör yükleme (T-98) ve toplu yükleme (T-127) de tanır: bu klasör istenirse elle de bırakılabilir.
 - E-postanın dosya adı kararlı: <alınma ggaayyyy_SSDD>_<gönderenin alan adı>_<kimliğin özeti>.<msg|eml> — aynı e-posta her seferinde

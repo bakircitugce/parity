@@ -61,12 +61,18 @@ DURUM_RENKLERI: dict[str, tuple[str, str, str]] = {
     **dict.fromkeys(("ekstre_yok", "raporda_yok", "yanlis_gun", "bakiye_bos", "para_birimi_farkli"), _AMBER),
     "kapandi": _YESIL, "onay_bekliyor": _CIVIT,  # günün durumu (günün Özet'i "Durum", pano Günler "Durum")
     "teyit_bekleniyor": _AMBER,  # T-120: hazine ve muhasebe teyidi bekleniyor (ekranda da amber — Rozetler.tsx DURUM_RENGI)
+    "tbase_bekleniyor": _AMBER,  # Perşembe provası: dosya var, T-Base raporu yok (ekranda da amber)
     # T-42 vadeli mevduat sonuçları (mutabakat/yatirim.py) ve işlem listelerinin durumu (islem_sayfalari.py) — ekranın tonlarıyla AYNI
     # (arayuz/src/gun/islemOzeti.ts VADELI_TONU ve bölüm özetleri): para farkı ya da beklenen giriş yok kırmızı, kaynak kendi içinde
     # tutmuyor ya da kullanılamıyor turuncu, karar bekliyor mor, eksik girdi amber, bir kişi bakmalı mavi, kontrol edildi / işlem yok yeşil
     "hareket_yok": _KIRMIZI, **dict.fromkeys(("tbase_tutmuyor", "ekstre_guvenilmez", "liste_okunamadi"), _TURUNCU),
     "birden_cok_hareket": _MOR, "incelenmeli": _MAVI, **dict.fromkeys(("liste_bos", "islem_yok_beyani"), _YESIL),
     **dict.fromkeys(("listede_olmayan_hesap", "liste_yuklenmedi", "birden_cok_liste", "liste_satirsiz"), _AMBER),
+    # T-90 ay raporu (ay_excel.py, ay_ozet.py) — ekranın tonlarıyla: günün durumu (Rozetler.tsx DURUM_RENGI: hazır gök mavisi, başlamadı
+    # gri), ay sonunun durumu (AySonuKarti.tsx GORUNUM: açık kırmızı, karşılaştırılmadı amber, denk ama kapanmadı gök mavisi, tamam yeşil)
+    # ve hesabın ay sonu durumu (açık kırmızı, ay sonu istisnası amber — kartın istisna etiketi)
+    "hazir": _MAVI, "baslamadi": _BILINMEYEN, "acik": _KIRMIZI, "karsilastirilmadi": _AMBER, "denk_kapanmadi": _MAVI, "tamam": _YESIL,
+    "istisna": _AMBER,
 }
 
 

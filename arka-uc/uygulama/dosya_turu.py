@@ -29,7 +29,7 @@ from .okuyucular.calisma_kitabi import calisma_kitabi_mi
 from .okuyucular.investment import investment_mi
 from .okuyucular.tanima import belge_turu, pdf_turu
 
-__all__ = ["OLE2", "Tespit", "bicim_bul", "metin_coz", "tespit_et", "tur_bul"]
+__all__ = ["OLE2", "Tespit", "bicim_bul", "metin_coz", "tespit_et", "tur_bul", "uzanti_uyarilari"]
 
 _logger = logging.getLogger("parity.tespit")
 OLE2 = b"\xd0\xcf\x11\xe0\xa1\xb1\x1a\xe1"  # eski Office kabı: .xls ve Outlook .msg
@@ -125,10 +125,15 @@ def tur_bul(icerik: bytes, bicim: str) -> str:
         return "bilinmiyor"
 
 
+def uzanti_uyarilari(ad: str, bicim: str) -> tuple[str, ...]:
+    """Adın uzantısı içerikten bulunan biçimle uyuşmuyorsa `uzanti_uyusmuyor`. Dosya ADINA bağlıdır: okuma önbelleği (T-58) yalnız
+    içeriğe bağlı biçimi ve türü saklar, bu uyarı her okumada addan yeniden kurulur."""
+    uzanti = ad.rsplit(".", 1)[-1].casefold() if "." in ad else ""
+    beklenen = _UZANTILAR.get(uzanti)
+    return ("uzanti_uyusmuyor",) if beklenen is not None and bicim not in beklenen else ()
+
+
 def tespit_et(icerik: bytes, ad: str) -> Tespit:
     """Biçim + belge türü + uyarılar (adın uzantısı içerikle uyuşmuyorsa `uzanti_uyusmuyor`)."""
     bicim = bicim_bul(icerik)
-    uzanti = ad.rsplit(".", 1)[-1].casefold() if "." in ad else ""
-    beklenen = _UZANTILAR.get(uzanti)
-    uyarilar = ("uzanti_uyusmuyor",) if beklenen is not None and bicim not in beklenen else ()
-    return Tespit(bicim, tur_bul(icerik, bicim), uyarilar)
+    return Tespit(bicim, tur_bul(icerik, bicim), uzanti_uyarilari(ad, bicim))

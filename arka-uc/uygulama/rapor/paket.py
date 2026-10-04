@@ -9,10 +9,12 @@ Kanıt paketi (ZIP) — denetçiye "bu sonuç hangi dosyalardan, hangi ayarlarla
   sonuclar.csv          sonuç tablosu (UTF-8, noktalı virgül, tutarlar 1234.56)
   denetim_kaydi.csv     o güne ait denetim kaydı (kim, ne zaman, ne yaptı)
   kaynak/<no>_<ad>      günün kaynak dosyaları, yüklendiği gibi (özetleri icindekiler.json'da ve raporda)
-Bütün zaman damgaları çalıştırmanın zamanıdır; aynı çalıştırma için paket bayt bayt aynıdır. Kişiler kullanıcı adıyla yazılır (değişmez).
+Bütün zaman damgaları çalıştırmanın zamanıdır; aynı çalıştırma için paket bayt bayt aynıdır. icindekiler.json kişiyi kimliğiyle
+(kullanıcı adı, değişmez) yazar; ad soyad rapor.xlsx'te, işlem anında kayda yazılmış hâliyle (T-89, rapor/veri.kisi).
 🔴 T-57 denetimi (29.09): onaylayanın ad soyadı (profilden her an değişebilir) içindekiler.json'a canlı giriyordu; kişi adını
-değiştirince kapanmış günün paketi başka baytlarla iniyordu. Bilinen açık (T-57 keşfi, ayrı iş): şirket ve banka adı hâlâ canlı
-tablodan gelir; ana liste yeniden yüklenip bu adlar değişirse paket de değişir.
+değiştirince kapanmış günün paketi başka baytlarla iniyordu. T-89'un kayıttaki ad soyad alanları da (onaylayanAdSoyad, kaydedenAdSoyad)
+içindekilere girmez: eski çalıştırmaların paketi bu sürümle de bayt bayt aynı kalsın. Bilinen açık (T-57 keşfi, ayrı iş): şirket ve banka
+adı hâlâ canlı tablodan gelir; ana liste yeniden yüklenip bu adlar değişirse paket de değişir.
 """
 
 from __future__ import annotations
@@ -45,6 +47,8 @@ Bu paket bir günün banka mutabakatının kanıtıdır.
 
 
 _SAYFALAR = "Özet, Sonuçlar, Dosyalar, Daily Transactions"
+# İçindekilere girmeyen ad alanları: profilin bugünkü adı (değişebilir) ve T-89'un kayıttaki adı (eski paketler aynı kalsın; bkz. dosya başı)
+_AD_ALANLARI = frozenset({"adSoyad", "onaylayanAdSoyad", "kaydedenAdSoyad"})
 
 
 def okubeni(veri: RaporVerisi) -> str:
@@ -95,8 +99,9 @@ def paket_olustur(veri: RaporVerisi, kaynaklar: list[tuple[int, str, bytes]], de
         "urun": "Parity", "surum": __version__, "tarih": veri.tarih.isoformat(),
         "sirket": {"kod": veri.sirket_kodu, "ad": veri.sirket_adi},
         "calisma": {k: veri.calisma[k] for k in ("id", "baslatildi", "baslatan", "raporDosyasi", "ayarlar", "sayilar")},
-        "durum": "kapandi" if veri.kapali else "onay_bekliyor", "oklar": veri.oklar, "teyit": teyit_ozeti(veri.oklar),
-        "onaylar": [{k: v for k, v in o.items() if k != "adSoyad"} for o in veri.onay["verilen"]],  # type: ignore[union-attr]
+        "durum": "kapandi" if veri.kapali else "onay_bekliyor", "teyit": teyit_ozeti(veri.oklar),
+        "oklar": {ekip: {k: v for k, v in ok.items() if k not in _AD_ALANLARI} for ekip, ok in veri.oklar.items()},
+        "onaylar": [{k: v for k, v in o.items() if k not in _AD_ALANLARI} for o in veri.onay["verilen"]],  # type: ignore[union-attr]
         "secimler": veri.secimler,
         "dosyalar": [{k: d[k] for k in ("id", "ad", "tur", "bicim", "boyut", "ozet")} for d in veri.dosyalar],
         "icerik": [{"ad": ad, "sha256": hashlib.sha256(icerik).hexdigest(), "boyut": len(icerik)} for ad, icerik in sorted(parcalar.items())],

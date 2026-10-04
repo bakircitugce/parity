@@ -79,7 +79,8 @@ def _metinler(icerik: bytes) -> dict[bool, list[pdf_metin.Satir]]:
 
 
 def taniyor_mu(icerik: bytes) -> bool:
-    """Belge türü tespiti için: PDF'i bir metin ya da OCR okuyucusu tanıyor mu? (Açılamayan PDF: hayır.)"""
+    """Belge türü tespiti için: PDF'i bir metin ya da OCR okuyucusu tanıyor mu? (Açılamayan PDF: hayır.) Görüntüden yalnız belgenin
+    başı okunur (ocr.tanima_satirlari, T-58): tanıma kuralları ondan fazlasına bakmaz; tanınan belgenin asıl okuması bütün sayfaları okur."""
     try:
         metinler = _metinler(icerik)
     except OkumaHatasi:
@@ -89,7 +90,7 @@ def taniyor_mu(icerik: bytes) -> bool:
     if not ocr.kullanilabilir():
         return False
     try:
-        _, satirlar = ocr.oku(icerik)
+        satirlar = ocr.tanima_satirlari(icerik)
     except OkumaHatasi:
         return False
     return any(o.uygun_mu(satirlar) for o in _ocr_adaylari(any(metinler.values())))

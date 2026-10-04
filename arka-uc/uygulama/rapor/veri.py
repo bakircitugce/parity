@@ -5,10 +5,11 @@ ilgili denetim kaydı.
 Sonuçlar ekranla aynı sorgudan (mutabakat/sorgular.py) gelir. Denetim kaydından o güne ait olanlar alınır (gün, günün
 çalıştırmaları ve dosyaları); rapor/paket indirme olayları pakete girmez (paket her indirmede aynı kalsın).
 Gün = şirket + tarih (T-36): rapor tek şirketin günüdür; şirketin kodu ve adı raporda ve pakette yazılır.
-Günün raporunda kişiler KULLANICI ADIYLA yazılır (çalıştıran, onaylayan, teyidi kaydeden, dosyayı yükleyen). 🔴 T-57 denetimi (29.09):
-ad soyad her indirmede canlı tablodan okunuyordu; kişi profilinden adını değiştirince kapanmış günün raporu ve kanıt paketi başka
-baytlarla iniyor, denetim kaydındaki SHA-256 ile tutmuyordu ("aynı çalıştırma → aynı kanıt" bozuluyordu). Kullanıcı adı değişmez.
-Ad soyadın raporda görünmesi, onun işlem anında saklanmasını ister (yeni göç) — ürün sahibinin kararı.
+Günün raporunda kişiler İŞLEM ANINDA KAYDA YAZILAN AD SOYADLA yazılır (T-89: çalıştıran, onaylayan, teyidi kaydeden — `kisi`); kayıtta ad
+yoksa (eski kayıt ya da o anda ad soyadı olmayan kişi) kullanıcı adıyla — bugünkü gösterim, eski kanıt değişmez. Dosyayı yükleyen ve
+belgeyi seçen kullanıcı adıyla. 🔴 T-57 denetimi (29.09): ad soyad her indirmede canlı tablodan okunuyordu; kişi profilinden adını
+değiştirince kapanmış günün raporu ve kanıt paketi başka baytlarla iniyor, denetim kaydındaki SHA-256 ile tutmuyordu ("aynı çalıştırma →
+aynı kanıt" bozuluyordu). Bu yüzden rapor kullanıcı adına dönmüştü; kayıttaki ad soyad sonradan değişmez, kullanıcı adı da değişmez.
 İşlem mutabakatı (T-42; ISLEM_MUTABAKATI, varsayılan kapalı): açıkken `islemler` ekranın sonuç gövdesindeki "islemler" ile AYNI
 sorgudan dolar (mutabakat/islem_sorgular.gun_islemleri — vadeli / kredi / döviz; yapı o dosyada ve ortak sözleşmede); kapalıyken None ve
 rapor bugünküyle bayt bayt aynıdır (rapor/islem_sayfalari.py hiçbir sayfa eklemez).
@@ -61,6 +62,12 @@ class RaporVerisi:
     @property
     def gun(self) -> Gun:
         return Gun(0, self.sirket_kodu, self.tarih)
+
+
+def kisi(kayittaki_ad: object, kullanici_adi: object) -> str:
+    """Raporda kişi (T-89): işlem anında kayda yazılan ad soyad; yoksa (eski kayıt, adı olmayan kişi, alanı olmayan eski görüntü) kullanıcı
+    adı. Profilin bugünkü adı hiç kullanılmaz: ad sonradan değişse de rapor aynı kalır."""
+    return str(kayittaki_ad or "").strip() or str(kullanici_adi or "")
 
 
 def topla(bag: psycopg.Connection, gun: Gun, dil: str = "tr", islem_mutabakati: bool = False,

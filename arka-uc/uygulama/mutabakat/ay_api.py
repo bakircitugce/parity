@@ -17,7 +17,9 @@ Aylık mutabakat (T-87) — GET /api/aylar/{ay}?dil=tr|en : ayın bütün takvim
   `ok` / `incelenecek` motorun HAM sayısıdır (sayilar['ok']), "denk" değil: gün ekranı ve Son günler de aynısını gösterir.
 - aySonu: ay_karti.ay_sonu_karti (ay sonu günü takvim.ay_sonu_gunu = takvimin son günü; tatil listesi onu kaydırmaz — T-105).
 - ozet: {isGunu, kapanan, suren, baslamadi}; isGunu = mutabakat günü sayısı (hafta sonuna düşen ay sonu günü dahil); suren =
-  başlamış ama kapanmamış (hazir, teyit_bekleniyor, onay_bekliyor); her zaman isGunu = kapanan + suren + baslamadi.
+  başlamış ama kapanmamış (tbase_bekleniyor, hazir, teyit_bekleniyor, onay_bekliyor); her zaman isGunu = kapanan + suren + baslamadi.
+- Ay raporu (T-90, GET /api/aylar/{ay}/rapor — rapor/ay_veri.py) bu gövdeyi (ay_govdesi) olduğu gibi kullanır: sayfa ile Excel aynı
+  sayıları söyler; burada bir alan değişirse rapor da değişir (test_ay_raporu ölçer).
 - Ay gövdesi tek anlık görüntü değildir (READ COMMITTED; okuma ucu kilit almaz, bilinçli): tam o sırada bir yazma olursa kart ile
   takvim bir yenilemede ayrışabilir, yenileyince düzelir. Ay için GET /api/gunler kullanılmaz (en çok 60 satır, etkinlik sırası).
 - T-127 (ayar TOPLU_YUKLEME, varsayılan KAPALI — AGENTS kural 8): açıkken gövdede "topluYukleme": true (ekran ay sayfasında "Klasörden
@@ -49,7 +51,7 @@ from .onaylar import KADEMELER  # zincirin ilk adımı (tek ve üç kademede haz
 
 yonlendirici = APIRouter()
 _AY = re.compile(r"([0-9]{4})-([0-9]{2})")
-_SUREN = ("hazir", "teyit_bekleniyor", "onay_bekliyor")  # başlamış ama kapanmamış gün
+_SUREN = ("tbase_bekleniyor", "hazir", "teyit_bekleniyor", "onay_bekliyor")  # başlamış ama kapanmamış gün
 
 
 def ayi_coz(ay: str) -> tuple[int, int]:
@@ -64,8 +66,11 @@ def ayi_coz(ay: str) -> tuple[int, int]:
 
 def gun_durumu_kodu(ozet: Mapping[str, object]) -> str:
     """Günün tek kelimelik durumu, gun_ozeti alanlarından: arayuz/src/gun/durum.ts durumBul'un AYNISI; ikisi sözleşme verisiyle
-    (ornek_ay_2026-09.json, beş durumun beşi) birbirine bağlı. Sıra: kapalı → kapandi · geçerli çalıştırma, sıra zincirin ilk
-    adımında ve teyit yok → teyit_bekleniyor · geçerli çalıştırma → onay_bekliyor · dosya var → hazir · başka → baslamadi.
+    (ornek_ay_2026-09.json, altı durumun altısı) birbirine bağlı. Sıra: kapalı → kapandi · geçerli çalıştırma, sıra zincirin ilk
+    adımında ve teyit yok → teyit_bekleniyor · geçerli çalıştırma → onay_bekliyor · dosya var, T-Base raporu var → hazir · dosya var,
+    T-Base raporu yok → tbase_bekleniyor · başka → baslamadi.
+    🔴 Perşembe provası (04.10.2026): T-Base raporu gelmemiş günler (Eylül'de 02, 15, 18, 25) "Karşılaştırmaya hazır" görünüyordu;
+    Karşılaştır 409 rapor_yok veriyordu. Takvimin rengi bunu zaten ayırıyordu (gri, tbase_yok); yazı ayırmıyordu.
     T-120: teyit karşılaştırmayı beklemez (eskiden "iki OK → hazir, dosya var → ok_bekleniyor"); yalnız günü kapatan ilk onayı
     bekler — o yüzden yalnız çalıştırması olan günde ve sıra ilk adımdayken (hazırlayan; teyit.py, onaylar.py) söylenir."""
     if ozet["kapali"]:
@@ -74,7 +79,7 @@ def gun_durumu_kodu(ozet: Mapping[str, object]) -> str:
         teyit = {"hazine", "muhasebe"} <= set(ozet["oklar"])  # type: ignore[call-overload]
         return "teyit_bekleniyor" if not teyit and ozet["siradaki"] == KADEMELER[0] else "onay_bekliyor"
     if int(ozet["dosyaSayisi"]) > 0:  # type: ignore[call-overload]
-        return "hazir"
+        return "hazir" if ozet["tbaseVar"] else "tbase_bekleniyor"
     return "baslamadi"
 
 
@@ -98,7 +103,7 @@ def _gun_ogesi(bag: psycopg.Connection, sirket: Sirket, tarih: date, tatiller: I
     oge: dict[str, object] = {"tarih": tarih.isoformat(), "sirket": sirket.kod, "isGunu": acilabilir,
                               "haftaSonu": takvim.hafta_sonu_mu(tarih), "tatil": tatil_adlari.get(tarih), "aySonu": takvim.ay_sonu_mu(tarih)}
     if not acilabilir:
-        return {**oge, "dosyaSayisi": 0, "oklar": [], "calisma": None, "kapali": False, "siradaki": None,
+        return {**oge, "dosyaSayisi": 0, "tbaseVar": False, "oklar": [], "calisma": None, "kapali": False, "siradaki": None,
                 "durum": None, "hesap": 0, "ok": 0, "incelenecek": 0, "kapatan": None, **(BOS_ALANLAR if toplu else {})}
     gun = Gun(sirket.id, sirket.kod, tarih)
     ozet, onay = gun_ozeti_ve_onayi(bag, gun)

@@ -14,6 +14,9 @@ Adımlar canlı (ilerleme.py, iş "sabah": posta_cekiliyor → posta_kaydediliyo
   "yapilamadi" olur, kodu ekranda cümle — e-postalar yine yüklenmiştir.
 - Sonuç: sayılar, maskeli gönderen alan adları, hata kodları, karşılaştırmanın durumu; aynı özet denetim kaydına (sabah_baslatildi).
   E-posta adresi, konu ve içerik sabahın ne günlük satırına ne denetim kaydına ne cevabına girer (sabah/__init__.py, gizlilik).
+  sabah_baslatildi yalnız BAŞARILI çalışmanın sonunda yazılır: ekran o günün düğmesine bundan "E-postaları yeniden kontrol et" der
+  (durum_api.py) — kaydın adı ve nesnesi (günün etiketi) o okumanın dayanağıdır.
+- Gün klasörünün kökü ekranda seçilen yerdir, seçilmediyse ortam ayarı GUN_KLASORU_KOKU (T-135 eki, kok.py).
 """
 
 from __future__ import annotations
@@ -43,6 +46,7 @@ from ..mutabakat.sorgular import calisma_ozeti
 from ..okuyucular import eposta
 from . import gun_klasoru, secim
 from .kaynak import POSTA_KAYDEDILEMEDI, Pencere, PostaBaglantisi, PostaHatasi, PostaKaynagi, PostaOgesi
+from .kok import etkin_kok
 from .pencere import ayardan
 
 gunluk = logging.getLogger("parity.sabah")
@@ -91,7 +95,7 @@ def _baslat(bag: psycopg.Connection, gun: Gun, kullanici: Kullanici, adres: str,
         raise UygulamaHatasi(409, "gun_kapali", str(hata)) from None
     bag.rollback()  # gün kilidi bırakılır (bkz. dosya başı)
     pencere = ayardan(gun.tarih, ayarlar, tatiller)
-    klasor = gun_klasoru.ac(ayarlar.gun_klasoru_koku, gun.tarih)
+    klasor = gun_klasoru.ac(etkin_kok(bag, ayarlar).yol, gun.tarih)  # ekranda seçilen yer, seçilmediyse ortam ayarı (kok.py)
     sayac = Sayac()
     liste = secim.gondericiler(bag, gun)  # boşsa hiçbir e-posta alınmaz: ekran "listede gönderici yok" der (gondericiSayisi 0)
     ilerleme.adim(gun, "posta_cekiliyor")

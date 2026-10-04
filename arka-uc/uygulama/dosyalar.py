@@ -33,7 +33,6 @@ import psycopg
 from fastapi import APIRouter, Body, Depends, Request, Response
 
 from . import denetim, sirketler, takvim
-from .dosya_turu import tespit_et
 from .eposta_alma import epostayi_isle
 from .mutabakat.calistirma import sonraki_gunleri_yenile
 from .mutabakat.gun import Gun
@@ -41,6 +40,7 @@ from .mutabakat.saklama import en_eski_ekstre_tarihi
 from .mutabakat.gun_durumu import DOSYA_DEGISTI, GunKapali, gunu_boz, kapaliysa_dur
 from .hatalar import UygulamaHatasi
 from .kullanicilar import Kullanici
+from .okuma_onbellegi import onbellek as okuma_onbellegi
 from .oturum import gecerli_kullanici, istemci_adresi, rol_gerekli
 from .veritabani import baglanti
 
@@ -159,7 +159,7 @@ def dosya_al(bag: psycopg.Connection, icerik: bytes, ad: str, gun: Gun | None, k
     klasor); elle yüklemede 'yukleme' — denetim ayrıntısı o zaman bugünküyle birebir aynıdır."""
     boyutu_denetle(icerik, en_cok_mb)
     ozet = hashlib.sha256(icerik).hexdigest()
-    tespit = tespit_et(icerik, ad)
+    tespit = okuma_onbellegi.tespit(bag, icerik, ad)  # T-58: aynı belge yeniden yüklenince görüntüden yeniden okunmaz
     if tespit.tur == "calisma_dosyasi":  # T-98: girdi değil — saklanmaz, güne girmez (bkz. dosya başı)
         raise UygulamaHatasi(422, "calisma_dosyasi", "Çalışma kitabı (günlük mutabakat şablonu) girdi değil; saklanmadı")
     satir = bag.execute(

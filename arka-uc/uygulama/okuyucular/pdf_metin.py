@@ -16,6 +16,7 @@ from dataclasses import dataclass
 import pypdf
 
 from .tablo import OkumaHatasi
+from .teknik_hata import teknik_hata
 
 _TURKCE = str.maketrans({"ş": "s", "ğ": "g", "ı": "i", "ö": "o", "ü": "u", "ç": "c", "â": "a", "î": "i", "û": "u"})
 
@@ -51,4 +52,4 @@ def satirlar(icerik: bytes, duzen: bool = False) -> list[Satir]:
     except OkumaHatasi:
         raise
     except Exception as hata:  # bozuk ya da PDF olmayan içerik (pypdf birçok özel hata türü fırlatır)
-        raise OkumaHatasi("dosya", f"PDF okunamadı: {type(hata).__name__}") from None
+        raise teknik_hata("pdf_acilamadi", hata) from None  # T-102: istisnanın adı günlükte, cümlede değil

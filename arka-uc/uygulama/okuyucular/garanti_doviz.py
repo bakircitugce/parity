@@ -13,6 +13,9 @@ Dekont Numarası / Receipt Number; son satırı "Receipt Number"), hareket satı
   T-115) ÇOK SATIRLI: "03.04.2026" (yalnız tarih) · açıklama satırları (bir ya da birkaç; "DA 44,12345 PHILIP / MORRIS … Döviz SAT")
   · "±tutar bakiye dekont" (dekont "2026-04-03-15.21.24.123456"). Tutar yazımı belgenin tek anlamlı değerlerinden (tr/en); bakiye
   zinciri denetlenir (ekstre.bakiye_zincirini_denetle); tanınmayan satır OKUNAMADI; tarihle başlayıp kapanmayan satır OKUNAMADI.
+  🔴 Açık hareketin içinde TEK BAŞINA duran, açan tarihten FARKLI yazımlı tarih açıklamadır (gerçek 31.12.2025 yıl sonu belgesi:
+  "29.12.2025" açar, açıklamanın ilk satırı yalnız "29/12/2025"; eskiden "yeni tarih geldi" diye belge OKUNAMADI oluyordu). Aynı
+  yazımla gelen tarih yine OKUNAMADI: önceki hareketin tutar satırı kaybolmuş olabilir, iki hareket birleşip tutar sessizce gitmesin.
   Kapanış = son satırın bakiyesi, açılış = ilk satırın bakiyesi − tutarı.
 - Tarih: dönem satırı varsa ortak kural (ekstre.donem_cozumu): aynı gün → o gün; çok günlü (ay boyu "01/04/2026 - 30/04/2026" ya da
   banka çalışanının seçtiği aralık) → dönemin SON günü, dönem başı ekstrede (süreklilik dönem başına göre). Dönem satırı yoksa son
@@ -43,6 +46,7 @@ _TUTAR_YAZIMI = r"[+-]?\d{1,3}(?:[.,]\d{3})*[.,]\d{2}"  # tr ya da en yazım; ha
 # tutar sanılmasın diye tutar ve bakiye yazımla tanınır (eskiden "FAİZ" tutar, "%" bakiye sayılıp sonraki satır OKUNAMADI oluyordu)
 _HAREKET = re.compile(rf"^(\d{{2}}[./]\d{{2}}[./]\d{{4}})\s+(.*?)\s+({_TUTAR_YAZIMI})\s+({_TUTAR_YAZIMI})\s+(\S+)$")
 _TARIH_SATIRI = re.compile(r"^(\d{2}[./]\d{2}[./]\d{4})(?:\s+(\S.*))?$")  # çok satırlı hareketin ilk satırı: tarih (+ açıklamanın başı)
+_YALNIZ_TARIH = re.compile(r"^\d{2}([./])\d{2}\1\d{4}$")  # açık hareketin içinde tek başına tarih (yazımı: nokta ya da eğik çizgi)
 # çok satırlı hareketin son satırı: [açıklamanın sonu] ±tutar bakiye dekont ("AKTARIMI 1.234,56 2.345,67 2026-…" gerçek 31.05 belgesi)
 _KAPANIS_SATIRI = re.compile(rf"^(?:(.*?)\s+)?({_TUTAR_YAZIMI})\s+({_TUTAR_YAZIMI})\s+(\S+)$")
 _TARIH = re.compile(r"^(\d{2})[./](\d{2})[./](\d{4})$")
@@ -174,7 +178,8 @@ class GarantiDovizPdf:
                     parcalar = [*acik[1], *([k.group(1)] if k.group(1) else [])]
                     sonuc.append(_HareketSatiri(acik[0], " ".join(parcalar), k.group(2), k.group(3), k.group(4), _kaynak(s)))
                     acik = None
-                elif _TARIH_SATIRI.match(metin):
+                elif _TARIH_SATIRI.match(metin) and not ((y := _YALNIZ_TARIH.match(metin)) and y.group(1) not in acik[0]):
+                    # aynı yazımlı tarih = yeni hareket (öncekinin tutar satırı yok); farklı yazımlı tek başına tarih açıklamadır (31.12.2025)
                     raise OkumaHatasi("deger", f"sayfa {s.sayfa} satır {s.no}: tarihle başlayan hareketin tutar satırı gelmeden yeni tarih geldi")
                 else:
                     acik[1].append(metin)

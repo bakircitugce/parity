@@ -14,7 +14,8 @@ Aynı hesap-gün için birden çok dosyada ekstre varsa `catismalar` adayları v
 kullanır; sunucudaki seçim kuralıyla aynı: o gün, o IBAN, en az iki ayrı dosya).
 İşlem mutabakatı açıkken (T-42a) her dosyada `islemListesi`: okunmuş T-Base vadeli listesinin özeti (okunan satır sayısı, listenin günü,
 satır hataları — islem_sorgular.liste_ozeti), vadeli listesi olmayan ya da okunamayan dosyada null; kapalıyken alan hiç yok.
-Çalıştırmayla AYNI okuma yolundan geçer (okuma.py). Hiçbir şey yazmaz; oturum açmış herkes görebilir.
+Çalıştırmayla AYNI okuma yolundan geçer (okuma.py). İş verisine hiçbir şey yazmaz (yalnız okuma önbelleğine — T-58, iş verisi değil);
+oturum açmış herkes görebilir.
 """
 
 from __future__ import annotations

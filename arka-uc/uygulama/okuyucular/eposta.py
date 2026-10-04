@@ -29,6 +29,7 @@ from email.utils import parseaddr, parsedate_to_datetime
 import olefile
 
 from .tablo import OkumaHatasi
+from .teknik_hata import teknik_hata
 
 VARSAYILAN_KOD_SAYFASI = 1254
 _KOD_SAYFALARI = {65001: "utf-8", 20127: "ascii", 28599: "iso-8859-9", 1200: "utf-16-le"}
@@ -242,7 +243,7 @@ def _eml_oku(icerik: bytes) -> Eposta:
     try:
         ileti = email.message_from_bytes(icerik, policy=email.policy.default)
     except Exception as hata:  # noqa: BLE001
-        raise OkumaHatasi("dosya", f"e-posta (.eml) çözülemedi: {type(hata).__name__}") from None
+        raise teknik_hata("eml_cozulemedi", hata) from None  # T-102: istisnanın adı günlükte, cümlede değil
     if not ileti.keys():
         raise OkumaHatasi("dosya", "e-posta (.eml) başlığı yok")
     ad, adres = parseaddr(str(ileti.get("From", "")))
@@ -283,7 +284,7 @@ def oku(icerik: bytes, bicim: str = "msg") -> Eposta:
     try:
         ole = olefile.OleFileIO(io.BytesIO(icerik))
     except Exception as hata:  # noqa: BLE001 — olefile birçok özel hata türü fırlatır
-        raise OkumaHatasi("dosya", f"Outlook e-postası (.msg) açılamadı: {type(hata).__name__}") from None
+        raise teknik_hata("msg_acilamadi", hata) from None  # T-102: istisnanın adı günlükte, cümlede değil
     try:
         ozellikler = _sabit_ozellikler(ole, "__properties_version1.0", 32)
         kod_sayfasi = _tam_sayi(ozellikler, 0x3FFD) or _tam_sayi(ozellikler, 0x3FDE) or VARSAYILAN_KOD_SAYFASI

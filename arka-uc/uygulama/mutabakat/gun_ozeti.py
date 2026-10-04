@@ -9,8 +9,8 @@ Burada yeni bir karar verilmez: ekranın gösterdiği kaynaklar sayılır ve cü
   ay sonu   — ay_sonu.ay_sonu_alanlari (gün gövdesindeki aySonu / aySonuAcikHesap ile aynı kaynak; açık sayısı orada sayılır)
   islem     — ay_sonu_islem.ay_sonu_islem_alanlari (gün gövdesindeki aySonuAcikIslem / aySonuIslemKontrol; işlem mutabakatı kapalıyken boş)
 Kurallar:
-- Sayılar: toplam, OK (kaçında not var: satırın "not" alanı dolu — T-119), sonra fark, ekstre yok, ekstre beklenmez, öteki sonuçlar motorun
-  öncelik sırasıyla (SAYI_SIRASI). Ekstre yok satırı listede ay sonu istisnası işaretli hesabınsa (istisna, T-114) "ekstre beklenmez"
+- Sayılar: toplam, OK (kaçında not var: satırın "not" alanı dolu — T-119), sonra fark, ekstre yok, payroll, öteki sonuçlar motorun
+  öncelik sırasıyla (SAYI_SIRASI). Ekstre yok satırı listede ay sonu istisnası işaretli hesabınsa (istisna, T-114) "payroll" (T-143)
   olarak AYRI sayılır — ekrandaki gri rozet; eksik sayılmaz. Bilinmeyen sonuç kodu da sayılır ("başka sonuç"), sessizce düşmez.
 - Fark: her FARK satırı için banka, hesap, para birimi, ekranda gösterilen fark çifti ve tutarı (gosterilen_fark: arayuz
   gun/sonuclar.ts gosterilenFark ile aynı kural — ayrılan T-Base ise "T-Base − SAP", değilse "banka − SAP"). Farkın izi (T-126) TEK

@@ -36,6 +36,7 @@ from . import ayar_api, pano, pano_donem, sirketler, takvim_api
 from .rapor import api as rapor_api
 from .rakam_yeri import api as rakam_yeri_api  # T-132 rakamın yeri: GET /api/gunler/{tarih}/rakam-yeri (ayar kapalıyken 404)
 from .sabah import api as sabah_api  # T-135 sabah tek tuş: POST /api/gunler/{tarih}/sabah-baslat (ayar kapalıyken 404)
+from .sabah import durum_api as sabah_durum_api  # T-135 eki: GET /api/gunler/{tarih}/sabah, PUT /api/sabah/klasor (ayar kapalıyken 404)
 from .arayuz_sunumu import arayuzu_bagla
 from .ayarlar import Ayarlar, ayarlari_oku
 from .gizlilik import gizli_ayikla
@@ -134,6 +135,7 @@ def uygulama_olustur(
     uygulama.include_router(rapor_api.yonlendirici)
     uygulama.include_router(rakam_yeri_api.yonlendirici)
     uygulama.include_router(sabah_api.yonlendirici)
+    uygulama.include_router(sabah_durum_api.yonlendirici)
     if ayar.arayuz_klasoru:  # T-40 masaüstü paketi: kapı yok, ekranı sunucu sunar (yakalayıcı yol en sonda; kutuda boş)
         arayuzu_bagla(uygulama, ayar.arayuz_klasoru, ayar.marka_klasoru)
     return uygulama

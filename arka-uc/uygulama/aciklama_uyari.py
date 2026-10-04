@@ -14,13 +14,18 @@ Türkçe parça kalıyordu. Okunamayan dosya da (aynı gün, ilk tur) bu kalıba
   verilir), başka dilde okuma hatası KODUNUN başlığı (OKUMA_HATASI; ekranın Oku adımındaki başlıklarla aynı) — okuyucunun cümlesi
   Türkçedir, çevrilmez. Bilinmeyen kod genel başlığa düşer (ham kod yazılmaz).
 - Türkçede kayıttaki cümle olduğu gibi yazılır (kanıt: o gün kaydedilen cümle). Kalıbı olmayan kayıt — dilden bağımsız uyarılar (IBAN,
-  dosya adı) ve T-96'dan önceki çalıştırmalar — her dilde olduğu gibi. Kalıbı bilinmeyen ya da değeri eksik kayıt da olduğu gibi
-  (rapor düşmez; günlüğe yazılır).
+  dosya adı) — her dilde olduğu gibi. Kalıbı bilinmeyen ya da değeri eksik kayıt da olduğu gibi (rapor düşmez; günlüğe yazılır).
+- T-96'dan önceki çalıştırmaların kalıpsız kayıtları (T-88, `eski_kaydi_coz`): Türkçe kalıplar o günkü cümlelerin birebir aynısı
+  olduğundan kayıttaki cümle kalıbına geri çözülür; Türkçe dışındaki ekran (sorgular.calisma_ozeti çözülmüş kaydı gönderir) ve rapor
+  eski günü de kendi dilinde yazar. Kayıt değişmez: Türkçe ekran, Türkçe rapor ve kanıt paketi bugünkü gibi kayıttaki cümleyi yazar.
+  🔴 T-88 (T-57 denetimi): İngilizce raporda eski günlerin uyarıları Türkçe kalıyordu ("… şirketinin 4 satırı", "… listede yok",
+  "… satır 58: tutar okunamadı").
 """
 
 from __future__ import annotations
 
 import logging
+import re
 from collections.abc import Mapping
 
 from .aciklama import dil_sec
@@ -76,6 +81,41 @@ KALIP = {
 }
 
 
+# T-88: eski (kalıpsız) kaydın türü → denenecek kalıplar ve cümlede olmayan değerler. Okuma uyarısının eski kaydı okuma hatasının kodunu
+# taşımaz: öteki dil genel başlığı yazar (satır: "deger" — gerekli bir değer okunamadı; dosya: "bilinmeyen" — dosya okunamadı). Okuyucunun
+# Türkçe cümlesi çevrilmez, kod da uydurulmaz. Listede olmayan tür (IBAN, dosya adı taşıyan) dilden bağımsızdır, çözülmez.
+_ESKI_KAYIT: dict[str, tuple[tuple[str, dict[str, str]], ...]] = {
+    "okunamayan_dosya": (("okunamayan_dosya", {"kod": "bilinmeyen"}),),
+    "rapor_satiri_okunamadi": (("rapor_satiri_okunamadi", {"kod": "deger"}),),
+    "baska_sirketin_hesabi": (("baska_sirketin_satirlari", {}),),  # "dosya (IBAN → KOD)" biçimi dilden bağımsız: eşleşmez, olduğu gibi kalır
+    "hesap_eslesmedi": (("hesap_listede_yok", {}), ("hesap_birden_cok", {})),
+}
+
+
+def _cozucu(kalip: str) -> re.Pattern[str]:
+    """Türkçe kalıbın tersi: sabit parçalar olduğu gibi, her {ad} bir değer — boş olabilir (T-96'dan önce IBAN'lı belgede hesap no ve para
+    birimi boş yazılıyordu: "…:  (Türkiye İş Bankası, ) listede yok")."""
+    parcalar = re.split(r"\{(\w+)\}", KALIP["tr"][kalip])
+    return re.compile("".join(re.escape(p) if i % 2 == 0 else f"(?P<{p}>.*?)" for i, p in enumerate(parcalar)), re.DOTALL)
+
+
+_COZUCU = {kalip: _cozucu(kalip) for kaliplar in _ESKI_KAYIT.values() for kalip, _ in kaliplar}
+
+
+def eski_kaydi_coz(uyari: Mapping[str, object]) -> Mapping[str, object]:
+    """T-96'dan önceki kalıpsız kaydı kalıbı ve değerleriyle tamamlar (T-88): kayıttaki Türkçe cümle kalıbın Türkçesine birebir uyuyorsa
+    değerler cümleden alınır (okuyucunun nedeni değer olmaz; öteki dil kodun başlığını yazar). Kalıplı, dilden bağımsız ya da uymayan
+    kayıt olduğu gibi döner. `ayrinti` değişmez — kanıt odur."""
+    ayrinti = uyari.get("ayrinti")
+    if "kalip" in uyari or not isinstance(ayrinti, str):
+        return uyari
+    for kalip, ek in _ESKI_KAYIT.get(str(uyari.get("tur")), ()):
+        eslesme = _COZUCU[kalip].fullmatch(ayrinti)
+        if eslesme:
+            return {**uyari, "kalip": kalip, "degerler": {ad: d for ad, d in eslesme.groupdict().items() if ad != "neden"} | ek}
+    return uyari
+
+
 def okuma_hatasi_basligi(kod: object, dil: str) -> str:
     """Okuma hatası kodunun başlığı `dil`de; bilinmeyen kod genel başlık."""
     basliklar = OKUMA_HATASI[dil_sec(dil)]
@@ -102,7 +142,9 @@ def turkce_ayrinti(kalip: str, degerler: Mapping[str, object], neden: str | None
 
 def uyari_ayrintisi(uyari: Mapping[str, object], dil: str) -> str:
     """Kayıttaki uyarının (mutabakat_calismasi.uyarilar) ayrıntısı `dil`de. Türkçede kayıttaki cümle; başka dilde kalıbından ve
-    değerlerinden kurulan cümle; kalıbı olmayan, kalıbı bilinmeyen ya da değeri eksik kayıtta kayıttaki cümle (eksik değer günlüğe)."""
+    değerlerinden kurulan cümle (T-96'dan önceki kalıpsız kayıt önce kalıbına çözülür — T-88); kalıbı olmayan, kalıbı bilinmeyen ya da
+    değeri eksik kayıtta kayıttaki cümle (eksik değer günlüğe)."""
+    uyari = eski_kaydi_coz(uyari)
     ayrinti, dil = str(uyari.get("ayrinti", "")), dil_sec(dil)
     kalip, degerler = uyari.get("kalip"), uyari.get("degerler")
     if dil == "tr" or not isinstance(kalip, str) or kalip not in KALIP[dil] or not isinstance(degerler, Mapping):

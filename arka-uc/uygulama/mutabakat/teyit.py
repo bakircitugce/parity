@@ -90,9 +90,10 @@ def teyit_ver(bag: psycopg.Connection, gun: Gun, kullanici: Kullanici, kaynak: s
         raise UygulamaHatasi(409, "teyit_zaten_var", "Hazine ve muhasebe teyidi zaten kayıtlı; değiştirmek için önce geri alın")
     ozetler = [o for (o,) in bag.execute("SELECT d.ozet FROM gun_dosyasi g JOIN dosya d ON d.id = g.dosya_id WHERE g.sirket_id = %s "
                                           "AND g.tarih = %s ORDER BY d.id", (gun.sirket_id, gun.tarih)).fetchall()]
-    for ekip in eksik:
-        bag.execute("INSERT INTO gun_ok (sirket_id, tarih, ekip, bildiren, kaydeden_id, dosya_ozetleri) VALUES (%s, %s, %s, %s, %s, %s)",
-                    (gun.sirket_id, gun.tarih, ekip, kaynak, kullanici.id, Jsonb(ozetler)))
+    for ekip in eksik:  # T-89: kaydedenin o anki ad soyadı kayda (rapor kişiyi bundan yazar)
+        bag.execute("INSERT INTO gun_ok (sirket_id, tarih, ekip, bildiren, kaydeden_id, dosya_ozetleri, kaydeden_ad_soyad) "
+                    "VALUES (%s, %s, %s, %s, %s, %s, %s)", (gun.sirket_id, gun.tarih, ekip, kaynak, kullanici.id, Jsonb(ozetler),
+                                                         kullanici.ad_soyad[:200]))
     denetim.yaz(bag, "teyit_verildi", kullanici_id=kullanici.id, kullanici_adi=kullanici.kullanici_adi, nesne=gun.etiket,
                 ayrinti={**gun.denetim(), "kaynak": kaynak, "ekipler": eksik, "dosya_sayisi": len(ozetler)}, adres=adres)
     return eksik

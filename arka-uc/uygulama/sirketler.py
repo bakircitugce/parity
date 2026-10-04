@@ -33,6 +33,7 @@ from .hatalar import UygulamaHatasi
 from .kullanicilar import Kullanici
 from .mutabakat.gun import Gun
 from .mutabakat.hazirlik import dosyayi_oku
+from .okuma_onbellegi import onbellek as okuma_onbellegi
 from .oturum import gecerli_kullanici, istemci_adresi, rol_gerekli
 from .veritabani import baglanti
 
@@ -124,7 +125,8 @@ def sirket_bul(bag: psycopg.Connection, sirket_id: int) -> Sirket:
 def belgenin_sirketleri(bag: psycopg.Connection, ad: str, icerik: bytes, tarih: date | None = None) -> dict[int, str]:
     """Belgedeki IBAN'ların hesap listesinde kayıtlı olduğu şirketler: {şirket no: kod}. Okunamayan ya da listede IBAN'ı
     olmayan belge için boş (şirketi bilinmez; hedef güne eklenir, çalıştırma uyarır)."""
-    okuma = dosyayi_oku(ad, icerik, tarih, islem_listesi=islem_ayari.acik_mi())
+    saf = okuma_onbellegi.hazirla(bag, [icerik]).oku(icerik, ad)  # T-58: yüklemede okunan belge günün okumasına hazır kalır
+    okuma = dosyayi_oku(ad, icerik, tarih, islem_listesi=islem_ayari.acik_mi(), saf=saf)
     ibanlar = {s.iban for s in (okuma.rapor.satirlar if okuma.rapor is not None else ())} | {e.iban for e in okuma.ekstreler}
     ibanlar |= {s.iban for s in (okuma.islem.satirlar if okuma.islem is not None else ())}  # T-42a vadeli listesi
     if not ibanlar:

@@ -12,6 +12,10 @@ bunu okudum" denilen ile karşılaştırmaya giren ayrı hesaplanmaz.
   Çalıştırma ve önizleme aynı bayrakla okur: ekranda "okudum" denilen liste karşılaştırmaya girenle aynıdır.
 - Çok hesaplı belgede okunamayan hesaplar (T-122) dosyanın `kismi`sinde durur: önizleme gösterir, çalıştırma "hesap_okunamadi" uyarısı
   yazar (kapsam_kur); okunabilen hesapları olağan ekstre gibi bağlanır ve doğrulanır.
+- Okuma önbelleği (T-58, okuma_onbellegi/): her dosyanın belgeden SAF okuması (biçim, tür, ekstre okuyucusunun sonucu) içerik özeti +
+  sürüm damgasıyla saklanır; görüntüden okuma bir kez yapılır. 🔴 Güne, şirkete ve hesap listesine bağlı adımlar önbelleğe girmez, her
+  okumada burada yeniden yapılır: hareketsiz bakiye (önceki gün), güne çekme (takvim), hesaba bağlama, doğrulama (o anki geçmiş);
+  T-Base raporu ve vadeli listesi de (gün ve dosya adı) her seferinde okunur.
 """
 
 from __future__ import annotations
@@ -25,6 +29,7 @@ import psycopg
 from .. import eslesme, ilerleme, islem_ayari, takvim
 from ..dogrulama import dogrula
 from ..dosya_turu import Tespit
+from ..okuma_onbellegi import onbellek as okuma_onbellegi
 from ..okuyucular.ekstre import Ekstre, KismiHata
 from ..okuyucular.tbase import RaporOkumasi
 from ..okuyucular.tbase_yatirim import YatirimOkumasi
@@ -99,11 +104,13 @@ def gunu_oku(bag: psycopg.Connection, gun: Gun, islem_listesi: bool | None = Non
     tatil = takvim.tatiller(bag)  # T-38: süreklilikte hafta sonu ve tatil boşluk sayılmaz; T-115: dönem ekstresinin güne çekilmesi
     gecmis_db = saklama.gecmis(bag)  # T-118: hareketsiz bakiyesiz belgenin bakiyesi önceki günden; aşağıda süreklilik için de kullanılır
     ad_sayisi = Counter(ad for _, ad, _, _ in dosyalar)
+    onbellek = okuma_onbellegi.hazirla(bag, [icerik for _, _, _, icerik in dosyalar])  # T-58: kayıtlar tek sorguda
     okunanlar: list[tuple[int, str, str, DosyaOkumasi]] = []
     for sira_no, (dosya_id, ad, ozet, icerik) in enumerate(dosyalar, start=1):
         gorunen = ad if ad_sayisi[ad] == 1 else f"{ad} (#{dosya_id})"
         ilerleme.adim(gun, "dosya_okunuyor", dosya=gorunen, sira=sira_no, toplam=len(dosyalar))  # T-59: ekran canlı görür
-        okuma = dosyayi_oku(gorunen, icerik, gun.tarih, islem_listesi=islem)  # gün: tarihsiz T-Base dışa aktarımı ve vadeli listesi için
+        # gün: tarihsiz T-Base dışa aktarımı ve vadeli listesi için; belgeden saf okuma önbellekten (T-58), gerisi her seferinde
+        okuma = dosyayi_oku(gorunen, icerik, gun.tarih, islem_listesi=islem, saf=onbellek.oku(icerik, gorunen))
         # T-118 önce bakiye (önceki gün / 0), sonra T-115 dönem ekstresinin güne çekilmesi (çözülmüş belge "hareketsiz: açılış = kapanış")
         okuma = replace(okuma, ekstreler=tuple(gune_cek(hareketsiz_bakiye(e, gecmis_db), gun.tarih, tatil) for e in okuma.ekstreler))
         okunanlar.append((dosya_id, gorunen, ozet, okuma))

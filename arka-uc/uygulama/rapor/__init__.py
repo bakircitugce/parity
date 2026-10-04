@@ -18,11 +18,13 @@ Rapor (T-18) — günün mutabakat raporu (Excel) ve kanıt paketi (ZIP).
 - `pano_ozet.py` pano Özet sayfası (başlık bloğu, dönem özeti ve ilerleme çubuğu, sonuç sayıları, para birimleri)
 - `pano_grafik.py` Günler sayfasının oran grafiği (Excel'in kendi grafiği) ve kâğıt planı (grafik tablonun son kâğıdına)
 - `pano_hucre.py` pano hücre kuralları: yüzde / tarih hücresi, veri çubuğu
+- `ay_veri.py`   ay raporunun bilgisi (T-90): Aylık mutabakat sayfasının aynı gövdesi (ay_api), ay sonu gününün sonuç satırları, kapanışlar
+- `ay_excel.py`  ay raporu (T-90): Özet · Ay sonu · Günler · Açık hesaplar; `ay_ozet.py` Özet sayfası; `ay_etiketleri.py` TR / EN adları
 - `standart.py`  standart Excel (T-116): Tuğçe'nin günlük Excel'inin düzeni (şablon sablon/standart.xlsx) · `standart_ortak.py` ortak
                  parçalar · `standart_islem.py` Investment satırları + Investment/FX kontrol formülleri (T-129) · `simge_dizilisi.py` ekstre
                  simgelerinin Tuğçe'nin dizilişiyle yeri (T-129) · `gomme.py` simge olarak gömme · `ekran_resmi.py` T-Base görünüm resimleri
 - `paket.py`     ZIP: rapor, sonuç CSV, kaynak dosyalar, denetim kaydı, içindekiler (her parçanın SHA-256 özeti)
 - `api.py`       GET /api/gunler/{tarih}/rapor.xlsx · GET /api/gunler/{tarih}/standart.xlsx (T-116) · GET /api/gunler/{tarih}/kanit.zip ·
-                 GET /api/pano/donem/rapor.xlsx
+                 GET /api/pano/donem/rapor.xlsx · GET /api/aylar/{ay}/rapor (T-90)
 Aynı çalıştırma için paket her indirmede bayt bayt aynıdır (zaman damgaları çalıştırmanın zamanı); paketin kendi özeti de kanıttır.
 """

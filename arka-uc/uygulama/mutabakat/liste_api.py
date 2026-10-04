@@ -28,6 +28,10 @@ from .onaylar import onay_durumu
 from .sorgular import calisma_ozeti
 
 yonlendirici = APIRouter()
+# Günün dosyaları arasında T-Base raporu var mı (dosya.tur — yüklemede tespit edilen tür). Durum (ay_api.gun_durumu_kodu) ve takvim
+# rengi (gun_rengi.takvim_alanlari) bu alandan okur; ikisi ayrı sorgu yazmaz.
+TBASE_VAR = ("SELECT EXISTS (SELECT 1 FROM gun_dosyasi g JOIN dosya d ON d.id = g.dosya_id "
+             "WHERE g.sirket_id = %s AND g.tarih = %s AND d.tur = 'tbase_raporu')")
 
 
 def gun_ozeti_ve_onayi(bag: psycopg.Connection, gun: Gun) -> tuple[dict[str, object], dict[str, object] | None]:
@@ -36,8 +40,9 @@ def gun_ozeti_ve_onayi(bag: psycopg.Connection, gun: Gun) -> tuple[dict[str, obj
     ozet = calisma_ozeti(bag, gun)
     onay = onay_durumu(bag, int(ozet["id"])) if ozet else None  # type: ignore[arg-type]
     dosya = bag.execute("SELECT count(*) FROM gun_dosyasi WHERE sirket_id = %s AND tarih = %s", (gun.sirket_id, gun.tarih)).fetchone()[0]
+    tbase = bool(dosya) and bool(bag.execute(TBASE_VAR, (gun.sirket_id, gun.tarih)).fetchone()[0])
     satir: dict[str, object] = {
-        **gun.disari(), "dosyaSayisi": dosya, "oklar": sorted(gecerli_oklar(bag, gun)),
+        **gun.disari(), "dosyaSayisi": dosya, "tbaseVar": tbase, "oklar": sorted(gecerli_oklar(bag, gun)),
         "calisma": {"id": ozet["id"], "baslatildi": ozet["baslatildi"], "sayilar": ozet["sayilar"]} if ozet else None,
         "kapali": gun_kapali_mi(bag, gun),
         "siradaki": onay["siradaki"] if onay else None,

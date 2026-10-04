@@ -4,7 +4,7 @@ yok · KIRMIZI karşılaştırıldı, açık hesap var · GRİ karşılaştırı
 yalnız çizer, saymaz. Ay gövdesine yalnız TOPLU_YUKLEME açıkken girer (ay_api.py); kapalıyken gövde bugünkü gibi.
 
 - "Açık hesap" ay sonu kuralının tanımıdır (ay_sonu.acik_hesap_mi: denk olmayan VE istisna olmayan; T-114 istisnaları: listede işaretli
-  hesap — payroll, ekranda "Ekstre beklenmez" — ve sıfır bakiyeli hesap). Takvim başka bir tanım yazmaz: ay sonu gününün hücresi ile
+  hesap — payroll, ekranda "PAYROLL" — ve sıfır bakiyeli hesap). Takvim başka bir tanım yazmaz: ay sonu gününün hücresi ile
   ay sonu kartı aynı şeyi söylesin (kart "açık hesap yok" derken hücre kırmızı olmasın). Notlu OK (T-119) OK'tir: yeşil.
 - Sayım günün GEÇERLİ çalıştırmasının satırlarından (ay_sonu.acik_hesap_sayisi). Kapanmış gün geçerli çalıştırmasıyla kapanır: rengi
   o çalıştırmadan (kapanış ekranda ayrıca "Kapandı" rozetiyle görünür).
@@ -31,10 +31,6 @@ RENKLER = ("yesil", "kirmizi", "gri")
 NEDENLER = ("denk", "acik_hesap", "dosya_yok", "tbase_yok", "karsilastirilmadi")
 BOS_ALANLAR: dict[str, object] = {"renk": None, "renkNedeni": None, "acikHesap": None}
 
-_TBASE_VAR = ("SELECT EXISTS (SELECT 1 FROM gun_dosyasi g JOIN dosya d ON d.id = g.dosya_id "
-              "WHERE g.sirket_id = %s AND g.tarih = %s AND d.tur = 'tbase_raporu')")
-
-
 def renk_karari(acik_hesap: int | None, dosya_sayisi: int, tbase_var: bool) -> tuple[str, str]:
     """Saf karar: (renk, neden). `acik_hesap`: geçerli çalıştırmanın açık hesap sayısı, None = geçerli çalıştırma yok. Sıra: çalıştırma
     varsa yalnız açık hesap belirler (dosya ve rapor sorulmaz); yoksa dosya yok → rapor yok → karşılaştırılmadı."""
@@ -47,11 +43,11 @@ def renk_karari(acik_hesap: int | None, dosya_sayisi: int, tbase_var: bool) -> t
 
 def takvim_alanlari(bag: psycopg.Connection, gun: Gun, ozet: Mapping[str, object]) -> dict[str, object]:
     """Ay öğesine eklenen üç alan: renk, renkNedeni, acikHesap (geçerli çalıştırma yoksa None). `ozet`: liste_api.gun_ozeti satırı
-    (calisma, dosyaSayisi) — ay öğesi zaten onunla kuruluyor; çalıştırma ve dosya sayısı ikinci kez sorgulanmaz. T-Base raporu yalnız
-    çalıştırmasız ve dosyalı günde sorulur (tek EXISTS sorgusu)."""
+    (calisma, dosyaSayisi, tbaseVar) — ay öğesi zaten onunla kuruluyor; çalıştırma, dosya sayısı ve T-Base raporu ikinci kez
+    sorgulanmaz (günün durumu da aynı tbaseVar'dan: ay_api.gun_durumu_kodu — takvimin rengi ile yazısı ayrışmasın)."""
     calisma = ozet["calisma"]
     acik = acik_hesap_sayisi(bag, int(calisma["id"])) if calisma else None  # type: ignore[index]
     dosya = int(ozet["dosyaSayisi"])  # type: ignore[call-overload]
-    tbase = acik is None and dosya > 0 and bool(bag.execute(_TBASE_VAR, (gun.sirket_id, gun.tarih)).fetchone()[0])
+    tbase = acik is None and bool(ozet["tbaseVar"])
     renk, neden = renk_karari(acik, dosya, tbase)
     return {"renk": renk, "renkNedeni": neden, "acikHesap": acik}

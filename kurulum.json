@@ -8,5 +8,9 @@
   "kaynak_gosterimi": true,
   "tekrar_eden_fark": true,
   "eksik_ekstre_taslagi": true,
-  "temiz_baslangic": "2026-10-04"
+  "temiz_baslangic": "2026-10-04",
+  "sabah_tek_tus": true,
+  "posta_kaynagi": "outlook",
+  "outlook_posta_kutusu": "Banka Dekont, POS",
+  "outlook_klasoru": "Inbox"
 }

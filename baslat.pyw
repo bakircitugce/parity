@@ -13,11 +13,15 @@ Sıra:
    sunucu → tarayıcı.
 3. Pencere: "Parity'yi aç", "Yedek al", "Kapat". Kapat (ya da pencereyi kapatmak) sunucuyu ve veritabanını düzgün durdurur;
    o gün yedek alınmadıysa önce otomatik yedek alınır (son 30 otomatik yedek tutulur).
+4. "Yedekten geri dön" (T-73): yedekler listesi → seçim → açık uyarı ve onay → güvenlik yedeği → yedek yan veritabanına yüklenir,
+   göçler uygulanır → yer değiştirir → sunucu açılır (sıra ve hata yolu geri_donus.py; pencere geri_donus_penceresi.py; yazılar
+   yedek_listesi.py — üçü bu dosyanın yanında durur, paketle.py kopyalar).
 Yalnız bu bilgisayardan erişilir (127.0.0.1); ağa açılmaz, internete bağlanmaz.
 
 Denemeler için: `--sessiz` pencere açmaz, ilk kurulum bilgisini ortamdan alır (PARITY_ILK_SIFRE, PARITY_ILK_KULLANICI,
 PARITY_ILK_AD_SOYAD) ve <kök>\\veri\\ayar\\dur.istek dosyası görülene kadar çalışır. Aynı dosya pencereli çalışmada da
-izlenir: kurulum programı güncellemeden önce Parity'yi bu dosyayla kapatabilir.
+izlenir: kurulum programı güncellemeden önce Parity'yi bu dosyayla kapatabilir. PARITY_GERI_DON verilirse (veri\\yedek altındaki
+yedeğin adı ya da tam yolu) açıldıktan sonra o yedeğe geri döner; sonuç veri\\ayar\\geri_donus.sonuc dosyasında (JSON).
 """
 
 from __future__ import annotations
@@ -57,6 +61,12 @@ VT_KAPILARI, SUNUCU_KAPILARI = range(55432, 55500), range(8765, 8800)
 EN_KISA_SIFRE = 12  # arka-uc/uygulama/sifre.py ile aynı
 PENCERESIZ = subprocess.CREATE_NO_WINDOW
 OTOMATIK_YEDEK_SAYISI = 30
+
+if str(UYGULAMA) not in sys.path:  # yanındaki modüller (T-73): pakette <kök>\uygulama, depoda masaustu\ — paketle.py kopyalar
+    sys.path.insert(0, str(UYGULAMA))
+import geri_donus  # noqa: E402
+import geri_donus_penceresi  # noqa: E402
+import yedek_listesi  # noqa: E402
 
 gunluk = logging.getLogger("parity.baslatici")
 
@@ -301,15 +311,17 @@ def vt_olustur(gizli: dict, kapi: int) -> None:
             gunluk.info("veritabanı oluşturuldu")
 
 
-def kurulum_adimi(gizli: dict, kapi: int) -> None:
-    """Kutudaki kurulum konteynerinin aynısı: göçler + sınırlı uygulama hesabı (her açılışta; tekrarı güvenli)."""
+def kurulum_adimi(gizli: dict, kapi: int, vt: str = VT_ADI) -> None:
+    """Kutudaki kurulum konteynerinin aynısı: göçler + sınırlı uygulama hesabı (her açılışta; tekrarı güvenli). `vt`: geri dönüşte
+    yedeğin yüklendiği yan veritabanı (T-73), yoksa asıl veritabanı."""
     calistir([PYTHON, "-s", "-m", "uygulama.kurulum"], ad="kurulum adımı", sure=600, ortam=_alt_ortam({
-        "PYTHONPATH": str(ARKA_UC), "VERITABANI_GOC_URL": sahip_adresi(gizli, kapi),
+        "PYTHONPATH": str(ARKA_UC), "VERITABANI_GOC_URL": sahip_adresi(gizli, kapi, vt),
         "UYGULAMA_DB_KULLANICI": UYGULAMA_ROLU, "UYGULAMA_DB_SIFRESI": gizli["uygulama"]}))
 
 
 def yedek_al(gizli: dict, kapi: int, tur: str) -> Path:
-    """pg_dump özel biçim (pg_restore ile geri yüklenir). tur: elle · otomatik · guncelleme."""
+    """pg_dump özel biçim (pg_restore ile geri yüklenir); belgeler ve fotoğraflar veritabanının içindedir, yedeğe girer.
+    tur: elle · otomatik · guncelleme · geri_donus_oncesi (T-73: geri dönüşten hemen önceki hâl; silinmez)."""
     YEDEK.mkdir(parents=True, exist_ok=True)
     dosya = YEDEK / f"parity_{tur}_{datetime.now():%Y-%m-%d_%H%M%S}.dump"
     calistir([PG / "pg_dump.exe", "-h", "127.0.0.1", "-p", str(kapi), "-U", SAHIP, "-F", "c", "-f", dosya, VT_ADI],
@@ -576,6 +588,23 @@ class Parity:
     def yedek(self, tur: str = "elle") -> Path:
         return yedek_al(self.gizli, self.vt_kapisi, tur)
 
+    def geri_don(self, yedek: Path) -> Path:
+        """Yedekten geri döner (T-73; sıra ve hata yolu geri_donus.akis): güvenlik yedeğinin yolu. Olmazsa GeriDonusHatasi — asıl
+        veri yerinde, sunucu eski veriyle yeniden açılmış (hatanın alanları ne olduğunu söyler)."""
+        kapi = self.sunucu.kapi or ayarlar().get("sunucu_kapisi")  # aynı adres: açık tarayıcı sekmesi çalışmayı sürdürür
+        adimlar = geri_donus.PgAdimlari(
+            pg=PG, kapi=self.vt_kapisi, sahip=SAHIP, sifre=self.gizli["sahip"], arka_uc=ARKA_UC, calistir=calistir, ortam=_alt_ortam,
+            durdur=self.sunucu.durdur, guvenlik_yedegi_al=lambda: yedek_al(self.gizli, self.vt_kapisi, "geri_donus_oncesi"),
+            kurulum=lambda vt: kurulum_adimi(self.gizli, self.vt_kapisi, vt),
+            ac=lambda: self.sunucu.baslat(self.gizli, self.vt_kapisi, kapi, None), ad=VT_ADI)
+        try:
+            return geri_donus.akis(adimlar, yedek, self.durum_yaz)
+        finally:
+            ayar = ayarlar()
+            if self.sunucu.kapi and ayar.get("sunucu_kapisi") != self.sunucu.kapi:  # eski kapı doluydu: ikinci başlatıcı doğru adresi açsın
+                ayar["sunucu_kapisi"] = self.sunucu.kapi
+                ayar_kaydet(ayar)
+
     def kapat(self) -> None:
         if self.acik and self.vt_kapisi:
             ayar = ayarlar()
@@ -694,13 +723,16 @@ def pencere(kilit) -> None:  # type: ignore[no-untyped-def]
         ttk.Label(govde, text="Bu pencere açık kaldıkça Parity çalışır. Kapat'a basınca güvenle kapanır; günün yedeği kendiliğinden alınır.",
                   style="Soluk.TLabel", wraplength=440).pack(anchor="w")
         ttk.Label(govde, text=f"Adres: {parity.sunucu.adres}   ·   Sürüm: {surum()}", style="Soluk.TLabel").pack(anchor="w", pady=(4, 0))
-        baglanti(govde, "Şifremi unuttum", sifre_penceresi).pack(anchor="w", pady=(10, 0))
+        baglantilar = ttk.Frame(govde)
+        baglantilar.pack(anchor="w", pady=(10, 0))
+        baglanti(baglantilar, "Şifremi unuttum", sifre_penceresi).pack(side="left")
+        baglanti(baglantilar, yedek_listesi.PENCERE_BASLIGI, geri_donus_tikla).pack(side="left", padx=(16, 0))  # T-73
         ttk.Label(govde, textvariable=durum, style="Soluk.TLabel", wraplength=440).pack(anchor="w", pady=(8, 0))
         durum.set("")
 
-    def bekleme_ekrani(metin: str) -> None:
+    def bekleme_ekrani(metin: str, ust_baslik: str = "Parity açılıyor") -> None:
         temizle()
-        baslik("Parity açılıyor", metin)
+        baslik(ust_baslik, metin)
         cubuk = ttk.Progressbar(govde, mode="indeterminate", length=400)
         cubuk.pack(anchor="w", pady=(0, 10))
         cubuk.start(12)
@@ -835,7 +867,45 @@ def pencere(kilit) -> None:  # type: ignore[no-untyped-def]
 
         dugme(cerceve, "Şifreyi değiştir", yenile, ana=True).pack(anchor="w", pady=(10, 0))
 
+    geri_donus_suruyor = threading.Event()  # T-73: sürerken pencere kapanmaz, dur.istek bekletilir (veritabanı yarıda durmasın)
+
+    def geri_donus_tikla() -> None:
+        geri_donus_penceresi.ac(kok, yedek_listesi.listele(YEDEK), geri_don_basla, dugme, UYGULAMA / "parity.ico")
+
+    def geri_don_basla(yedek: yedek_listesi.Yedek) -> None:
+        geri_donus_suruyor.set()
+        bekleme_ekrani(yedek_listesi.BEKLEME, yedek_listesi.BEKLEME_BASLIGI)
+
+        def is_() -> None:
+            try:
+                guvenlik = parity.geri_don(yedek.yol)
+            except geri_donus.GeriDonusHatasi as hata:
+                kok.after(0, lambda: geri_donus_bitti(None, hata))
+                return
+            except Exception:  # noqa: BLE001 — akış başlamadan (adımlar kurulurken) çıkan hata: hiçbir şeye dokunulmadı
+                gunluk.exception("yedekten geri dönüş başlamadı")
+                beklenmeyen = geri_donus.GeriDonusHatasi("beklenmeyen", veri_yerinde=True, sunucu_acik=True, guvenlik=None)
+                kok.after(0, lambda: geri_donus_bitti(None, beklenmeyen))
+                return
+            kok.after(0, lambda: geri_donus_bitti(yedek_listesi.basari_metni(yedek, guvenlik), None))
+        threading.Thread(target=is_, daemon=True).start()
+
+    def geri_donus_bitti(basari: str | None, hata: geri_donus.GeriDonusHatasi | None) -> None:
+        geri_donus_suruyor.clear()
+        if hata is not None and not hata.sunucu_acik:
+            hata_ekrani(hata.metin)
+            return
+        calisiyor_ekrani()
+        if hata is None:
+            durum.set(basari or "")
+            messagebox.showinfo(yedek_listesi.PENCERE_BASLIGI, basari or "")
+        else:
+            messagebox.showwarning(yedek_listesi.OLMADI_BASLIGI, hata.metin)
+
     def kapat_sor() -> None:
+        if geri_donus_suruyor.is_set():
+            messagebox.showinfo("Parity", yedek_listesi.SURUYOR)
+            return
         if parity.acik and not messagebox.askyesno("Parity", "Parity kapatılsın mı?"):
             return
         kapat()
@@ -845,7 +915,7 @@ def pencere(kilit) -> None:  # type: ignore[no-untyped-def]
         arka_planda(parity.kapat, kok.destroy)
 
     def dur_izle() -> None:
-        if dur_istendi():
+        if not geri_donus_suruyor.is_set() and dur_istendi():
             kapat()
             return
         kok.after(1000, dur_izle)
@@ -862,8 +932,26 @@ def pencere(kilit) -> None:  # type: ignore[no-untyped-def]
     kilit.close()
 
 
+def sessiz_geri_don(parity: Parity, istenen: str) -> bool:
+    """Sessiz kipte yedekten geri dönüş (T-73 denemeleri): `istenen` veri\\yedek altındaki yedeğin adı ya da tam yolu. Sonuç
+    veri\\ayar\\geri_donus.sonuc'a (JSON: durum tamam | olmadi, yedek, guvenlik_yedegi, asama, neden) ve günlüğe yazılır."""
+    yol = Path(istenen) if Path(istenen).is_absolute() else YEDEK / istenen
+    sonuc = {"yedek": yol.name}
+    if not yol.is_file():
+        sonuc.update(durum="olmadi", asama="dosya_yok", neden="yedek dosyası yok")
+    else:
+        try:
+            sonuc.update(durum="tamam", guvenlik_yedegi=parity.geri_don(yol).name)
+        except geri_donus.GeriDonusHatasi as hata:
+            sonuc.update(durum="olmadi", asama=hata.asama, neden=hata.metin, guvenlik_yedegi=hata.guvenlik.name if hata.guvenlik else "")
+    _json_yaz(AYAR / "geri_donus.sonuc", sonuc)
+    gunluk.info("sessiz geri dönüş: %s", sonuc)
+    return sonuc["durum"] == "tamam"
+
+
 def sessiz(kilit) -> int:  # type: ignore[no-untyped-def]
-    """Pencere açmadan (denemeler): ilk kurulum bilgisi ortamdan; dur.istek görülünce kapanır."""
+    """Pencere açmadan (denemeler): ilk kurulum bilgisi ortamdan; dur.istek görülünce kapanır. PARITY_GERI_DON verilmişse açıldıktan
+    sonra o yedeğe geri döner (hazır bilgisi ondan sonra yazılır); geri dönülemediyse çıkış kodu 1."""
     parity = Parity(lambda metin: gunluk.info("durum: %s", metin))
     ilk = None
     if parity.ilk_kurulum_gerekli():
@@ -874,8 +962,12 @@ def sessiz(kilit) -> int:  # type: ignore[no-untyped-def]
             gunluk.error("sessiz ilk kurulum: PARITY_ILK_SIFRE (en az 12 karakter) gerekli; PARITY_ILK_KULLANICI boşsa yalnız yönetici açılır")
             kilit.close()
             return 1
+    geri_donuldu = True
     try:
         parity.ac(ilk)
+        istenen = os.environ.get("PARITY_GERI_DON", "").strip()
+        if istenen:
+            geri_donuldu = sessiz_geri_don(parity, istenen)
         (AYAR / "hazir.bilgi").write_text(parity.sunucu.adres, encoding="utf-8")
         while not dur_istendi():
             time.sleep(0.5)
@@ -889,7 +981,7 @@ def sessiz(kilit) -> int:  # type: ignore[no-untyped-def]
         parity.kapat()
         (AYAR / "hazir.bilgi").unlink(missing_ok=True)
         kilit.close()
-    return 0
+    return 0 if geri_donuldu else 1
 
 
 def main() -> int:

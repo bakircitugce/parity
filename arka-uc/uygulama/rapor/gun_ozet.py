@@ -13,7 +13,8 @@ uyarı ayrıntısı dar B'de iki satıra sarılırken sağ yarı boş duruyordu.
 
 Makinece okunan düzen korunur (test_rapor, kabul/belge_denetimi.py): etiket A sütununda, değeri aynı satırın B sütununda; her
 etiket bir kez geçer ("Toplam", sonuç adları, "Durum", kademe adları). Boş bölüm (onay / teyit / uyarı yok) yalnız başlık + gri "—".
-Saatler Türkiye saati ve gerçek tarih-saat hücresi (stil.yerel_saat); kişiler kullanıcı adıyla (veri.py: kanıt sonradan değişmesin);
+Saatler Türkiye saati ve gerçek tarih-saat hücresi (stil.yerel_saat); kişiler işlem anında kayda yazılan ad soyadla, yoksa kullanıcı adıyla
+(T-89, veri.kisi: kanıt sonradan değişmesin);
 tarih bazı ve uyarı türü raporun dilinde; uyarının ayrıntısı da (T-96, aciklama_uyari.uyari_ayrintisi: kalıplı uyarı değerlerinden).
 """
 
@@ -34,7 +35,7 @@ from .ozet_ortak import bosluk, sonuc_sayilari
 from .sayfa import logo_ekle, piksel
 from .stil import (SAAT_BICIMI, SOL, TARIH_BICIMI, TUTAR_BICIMI, RaporStili, baslik_bandi, bolum_basligi, genislikler, rozet,
                    satir_bicimle, satir_sayisi, tutar_degeri, yerel_saat)
-from .veri import RaporVerisi
+from .veri import RaporVerisi, kisi
 
 GENISLIK = (28, 34, 18, 40)  # A etiket / kademe / teyit / tür · B değer / kişi · C zaman · D açıklama / nereden (B–D uyarı ayrıntısı)
 _SUTUN = len(GENISLIK)
@@ -101,7 +102,7 @@ def _teyit_satirlari(oklar: Mapping[str, Mapping[str, object]], dil: str) -> lis
     Nereden: kaynak kodu (teams | eposta) raporun dilinde; eski uçtaki serbest yazı olduğu gibi (kişinin girdiği veri, çevrilmez)."""
     def satir(ad: str, ok: Mapping[str, object]) -> list[object]:
         bildiren = str(ok["bildiren"])
-        return [ad, ok["kaydeden"], yerel_saat(ok["kaydedildi"]), TEYIT_KAYNAGI[dil].get(bildiren, bildiren)]
+        return [ad, kisi(ok.get("kaydedenAdSoyad"), ok["kaydeden"]), yerel_saat(ok["kaydedildi"]), TEYIT_KAYNAGI[dil].get(bildiren, bildiren)]
 
     kayitlar = [(ekip, oklar[ekip]) for ekip in EKIPLER if ekip in oklar]
     ayni = {(str(ok["bildiren"]), str(ok["kaydeden"]), str(ok["kaydedildi"])) for _, ok in kayitlar}
@@ -144,7 +145,7 @@ def ozet_sayfasi(ws, veri: RaporVerisi, dil: str, stil: RaporStili, logo: bytes 
         kalemler.append((m["sirket"], sirket_metni(veri), None, None))
     kalemler += [
         (m["durum"], durum[0], None, durum[1]),
-        (m["calisma"], " · ".join(p for p in (f"#{calisma['id']}", str(calisma["baslatan"] or "")) if p), None, None),
+        (m["calisma"], " · ".join(p for p in (f"#{calisma['id']}", kisi(calisma.get("baslatanAdSoyad"), calisma["baslatan"])) if p), None, None),
         (m["calisma_zamani"], yerel_saat(calisma["baslatildi"]), SAAT_BICIMI, None),
         (m["rapor"], calisma["raporDosyasi"], None, None),
         (m["tolerans"], tutar_degeri(tolerans) if tolerans not in (None, "") else "", TUTAR_BICIMI, None),
@@ -157,7 +158,7 @@ def ozet_sayfasi(ws, veri: RaporVerisi, dil: str, stil: RaporStili, logo: bytes 
 
     satir = sonuc_sayilari(ws, satir, (m["sayilar"], m["sonuc"], m["adet"], m["toplam"]), Counter(str(s["sonuc"]) for s in veri.sonuclar),
                            len(veri.sonuclar), dil, stil, genislik=_SUTUN)
-    onaylar = [[KADEME[dil][str(v["kademe"])], v["kullaniciAdi"], yerel_saat(v["onaylandi"]), v["aciklama"]]
+    onaylar = [[KADEME[dil][str(v["kademe"])], kisi(v.get("onaylayanAdSoyad"), v["kullaniciAdi"]), yerel_saat(v["onaylandi"]), v["aciklama"]]
                for v in veri.onay["verilen"]]  # type: ignore[union-attr]
     satir = _tablo(ws, satir, m["onaylar"], [m["kademe"], m["kisi"], m["zaman"], m["aciklama"]], onaylar, "mmsw", stil, m["yok"])
     satir = _tablo(ws, satir, m["teyit_bolumu"], [m["teyit"], m["kaydeden"], m["zaman"], m["nereden"]], _teyit_satirlari(veri.oklar, dil),

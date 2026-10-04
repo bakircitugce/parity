@@ -24,6 +24,7 @@ from decimal import Decimal
 from .. import iban, para
 from . import ocr
 from .ekstre import Ekstre, Hareket, Kaynak, bakiye_zincirini_denetle, donem_cozumu
+from .ocr_sayfa import TANIMA_SATIRI
 from .pdf_metin import duz_yazi
 from .tablo import OkumaHatasi
 
@@ -56,7 +57,7 @@ class ZiraatOcr:
     surum = SURUM
 
     def uygun_mu(self, satirlar: list[ocr.OcrSatir]) -> bool:
-        duzler = [duz_yazi(s.metin) for s in satirlar[:40]]
+        duzler = [duz_yazi(s.metin) for s in satirlar[:TANIMA_SATIRI]]  # tespit belgenin yalnız bu kadarını okur (T-58)
         return any(_BASLIK in d for d in duzler) and any("iban" in d for d in duzler)
 
     def oku(self, goruntuler: list, satirlar: list[ocr.OcrSatir]) -> list[Ekstre]:  # type: ignore[type-arg]

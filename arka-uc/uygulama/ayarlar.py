@@ -61,7 +61,8 @@ class Ayarlar:
     outlook_posta_kutusu: str = ""  # Outlook'ta görünen posta kutusu adı ya da adresi (ortak kutu); boş = kişinin kendi kutusu
     outlook_klasoru: str = ""  # kutunun kökünden klasör yolu, Outlook'ta göründüğü gibi ("Gelen Kutusu/Bankalar"); boş = gelen kutusu
     posta_klasoru: str = ""  # klasör kaynağının klasörü (ör. Tuğçe'nin betiğinin e-postaları kaydettiği yer)
-    gun_klasoru_koku: str = ""  # gün klasörlerinin kökü: <kök>/ggaayyyy/EKSTRELER ve MAILLER (masaüstü paketi kendi veri kökünü verir)
+    gun_klasoru_koku: str = ""  # gün klasörlerinin kökü: <kök>/ggaayyyy/EKSTRELER ve MAILLER (masaüstü paketi kendi veri kökünü verir);
+    # ekranda yer seçilince (T-135 eki, göç 0028) o geçer — bu değer seçilmemişken kullanılır ve sorunun önerisidir (sabah/kok.py)
     posta_pencere_baslangic: time = time(0, 0)  # pencere günün kendisinde bu saatte başlar ...
     posta_pencere_bitis: time = time(12, 0)  # ... ve sonraki (bitis_gunu'ncu) mutabakat gününün bu saatinde biter (yerel saat)
     posta_pencere_bitis_gunu: int = 1  # 0 = aynı gün; 1 = ertesi mutabakat günü (hafta sonu ve tatil atlanır, ay sonu günü sayılır)

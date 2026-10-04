@@ -10,6 +10,9 @@ Günün hazırlığı — günün dosyalarını okur (T-Base raporu, ekstreler, 
   tanınmadı" diye her çalıştırmada uyarı vermesi, girdi olmayan bir dosyayı insana "okunamadı" diye göstermek olurdu.
 - Hiç okunamayan dosya (bozuk, tanınmayan) `okunamayanlar`a hata koduyla ve nedeniyle girer: kapsamda uyarı olur, sessizce düşmez.
   Okuyucu beklenmedik hatayla çökerse neden sade cümledir; istisnanın kendisi yalnız günlüğe yazılır.
+- Biçim, tür ve ekstre okuyucusunun sonucu belgeden SAF okumadır (okuma_onbellegi/saf.py; T-58): okuma önbelleğinden gelebilir (`saf`).
+  Bu dosyanın öteki işleri — uzantı uyarısı, T-Base raporu ve vadeli listesi (gün ve dosya adı), kendi cümleleri, aşağıdaki gün ve geçmiş
+  kuralları — önbelleğe girmez, her okumada yeniden yapılır.
 - Çok hesaplı belgede okunamayan hesap (T-122, okuyucular/ekstre.KismiHata) `kismi`de taşınır: okunabilen hesaplar ekstre olarak girer,
   okunamayan hesap kapsamda "hesap_okunamadi" uyarısı olur (dosya, hesap, satır, kod, neden); karşılaştırmada o hesap "ekstre yok".
 - Doğrulamadaki "önceki ekstre", ÇALIŞTIRMA ANINDA ELDE OLAN ekstreler arasından seçilir (`gecmis`): aynı IBAN'ın bu
@@ -29,8 +32,9 @@ from decimal import Decimal
 from typing import Protocol
 
 from ..dogrulama import OncekiBelirsiz, dogrula
-from ..dosya_turu import Tespit, tespit_et
-from ..okuyucular import ekstre as ekstre_okuyucu
+from ..dosya_turu import Tespit, uzanti_uyarilari
+from ..okuma_onbellegi.saf import SafOkuma, saf_oku
+from ..okuyucular import ekstre as ekstre_okuyucu  # noqa: F401 — testler okuyucuyu bu addan değiştirir (saf.py aynı modülü çağırır)
 from ..okuyucular import tbase, tbase_yatirim
 from ..okuyucular.ekstre import Ekstre, KismiHata
 from ..okuyucular.tablo import OkumaHatasi
@@ -63,17 +67,28 @@ class DosyaOkumasi:
     kismi: tuple[KismiHata, ...] = ()  # T-122: çok hesaplı belgede okunamayan hesaplar (ekstreler okunabilenler)
 
 
-def dosyayi_oku(ad: str, icerik: bytes, gun: date | None = None, *, islem_listesi: bool = False) -> DosyaOkumasi:
+_COKME = ("okuyucu_hatasi", "okuyucu bu belgeyi okuyamadı; belge insana düşer")
+
+
+def dosyayi_oku(ad: str, icerik: bytes, gun: date | None = None, *, islem_listesi: bool = False,
+                saf: SafOkuma | None = None) -> DosyaOkumasi:
     """Dosyayı türüne göre rapor, ekstre ya da vadeli listesi okuyucusuyla okur; okunamazsa nedeni döner (sessizce düşmez).
     `gun`: dosyanın yüklendiği gün — tarih kolonu olmayan T-Base dışa aktarımı ve vadeli listesinin günü için (T-30, T-42a).
-    `islem_listesi`: işlem mutabakatı açık mı (ayar ISLEM_MUTABAKATI); kapalıyken vadeli listesi okunmaz (bkz. dosya başı)."""
-    tespit = tespit_et(icerik, ad)
+    `islem_listesi`: işlem mutabakatı açık mı (ayar ISLEM_MUTABAKATI); kapalıyken vadeli listesi okunmaz (bkz. dosya başı).
+    `saf`: belgenin saf okuması (okuma önbelleğinden, T-58); verilmezse burada okunur."""
+    saf = saf_oku(icerik, ad) if saf is None else saf
+    tespit = Tespit(saf.bicim, saf.tur, uzanti_uyarilari(ad, saf.bicim))  # uzantı uyarısı dosya adından, her seferinde
     try:
         if tespit.tur == "tbase_raporu":
             return DosyaOkumasi(tespit, rapor=tbase.oku(icerik, tespit.bicim, ad=ad, gun=gun))
         if tespit.tur == "ekstre":
-            sonuc = ekstre_okuyucu.okuma_sonucu(icerik, tespit.bicim)  # T-122: okunabilen hesaplar + okunamayan hesaplar
-            return DosyaOkumasi(tespit, ekstreler=sonuc.ekstreler, kismi=sonuc.kismi)
+            if saf.cokme:  # çöküş saf okumada günlüğe yazıldı (yığın iziyle)
+                return DosyaOkumasi(tespit, hata=_COKME)
+            if saf.hata is not None:  # teknik hatanın cümlesi kalıbından bugünkü haliyle (T-102); öteki hata okuyucunun cümlesi
+                return DosyaOkumasi(tespit, hata=(saf.hata.kod, saf.hata.cumle()))
+            sonuc = saf.ekstre
+            assert sonuc is not None  # tür "ekstre": ya sonuç ya hata ya çöküş (saf_oku)
+            return DosyaOkumasi(tespit, ekstreler=sonuc.ekstreler, kismi=sonuc.kismi)  # T-122: okunabilen + okunamayan hesaplar
         if tespit.tur == "investment":
             if not islem_listesi:  # bayrak kapalı: T-98'deki gibi tanınır, okunmaz, uyarı da üretmez
                 return DosyaOkumasi(tespit)
@@ -86,7 +101,7 @@ def dosyayi_oku(ad: str, icerik: bytes, gun: date | None = None, *, islem_listes
     except Exception:  # noqa: BLE001 — okuyucu beklenmedik hatayla çöktü (gerçek Akbank belgesi, T-52): belge insana düşer, sunucu 500 vermez
         _logger.exception("okuyucu çöktü: %s (%s)", ad, tespit.tur)  # teknik ayrıntı (istisna ve yığın izi) yalnız günlükte
         # 🔴 T-96 denetimi (30.09): uyarıya Python'un istisna metni giriyordu ("KeyError: …"); ekranda ve raporda insana sade cümle.
-        return DosyaOkumasi(tespit, hata=("okuyucu_hatasi", "okuyucu bu belgeyi okuyamadı; belge insana düşer"))
+        return DosyaOkumasi(tespit, hata=_COKME)
 
 
 def dosyalari_oku(dosyalar: Iterable[tuple[str, bytes]], gun: date | None = None) -> tuple[

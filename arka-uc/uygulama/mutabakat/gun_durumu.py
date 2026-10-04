@@ -95,10 +95,12 @@ def kapaliysa_dur(bag: psycopg.Connection, gun: Gun) -> None:
 
 
 def gecerli_oklar(bag: psycopg.Connection, gun: Gun) -> dict[str, dict[str, object]]:
+    """Günün geçerli OK'leri (teyit, T-120): ekip → bildiren, kaydedildi, kaydeden (kimlik: kullanıcı adı), kaydedenAdSoyad (T-89:
+    kayıt anındaki ad soyad; boş: eski kayıt ya da adı yoktu — rapor kişiyi bundan yazar)."""
     satirlar = bag.execute(
-        "SELECT o.ekip, o.bildiren, o.kaydedildi, k.kullanici_adi FROM gun_ok o LEFT JOIN kullanici k ON k.id = o.kaydeden_id "
+        "SELECT o.ekip, o.bildiren, o.kaydedildi, k.kullanici_adi, o.kaydeden_ad_soyad FROM gun_ok o LEFT JOIN kullanici k ON k.id = o.kaydeden_id "
         "WHERE o.sirket_id = %s AND o.tarih = %s AND o.durum = 'gecerli'", (gun.sirket_id, gun.tarih)).fetchall()
-    return {ekip: {"bildiren": b, "kaydedildi": z.isoformat(), "kaydeden": k or ""} for ekip, b, z, k in satirlar}
+    return {ekip: {"bildiren": b, "kaydedildi": z.isoformat(), "kaydeden": k or "", "kaydedenAdSoyad": a} for ekip, b, z, k, a in satirlar}
 
 
 def calismayi_bozar(bag: psycopg.Connection, gun: Gun, neden: str) -> int | None:

@@ -50,12 +50,13 @@ def calismanin_kademeleri(bag: psycopg.Connection, calisma: int) -> tuple[str, .
 
 
 def onay_durumu(bag: psycopg.Connection, calisma: int) -> dict[str, object]:
-    """Verilen onaylar (sırasıyla) ve sıradaki kademe (hepsi verildiyse None)."""
+    """Verilen onaylar (sırasıyla) ve sıradaki kademe (hepsi verildiyse None). Kişi: "kullaniciAdi" kimlik, "adSoyad" profilin bugünkü
+    adı (ekran), "onaylayanAdSoyad" onay anında kayda yazılan ad (T-89; boş: eski kayıt ya da adı yoktu — rapor bunu kullanır)."""
     satirlar = bag.execute(
-        "SELECT o.kademe, k.kullanici_adi, k.ad_soyad, o.onaylandi, o.aciklama FROM onay o JOIN kullanici k ON k.id = o.onaylayan_id "
-        "WHERE o.calisma_id = %s", (calisma,)).fetchall()
-    verilen = {kademe: {"kademe": kademe, "kullaniciAdi": ad, "adSoyad": tam_ad, "onaylandi": zaman.isoformat(), "aciklama": aciklama}
-               for kademe, ad, tam_ad, zaman, aciklama in satirlar}
+        "SELECT o.kademe, k.kullanici_adi, k.ad_soyad, o.onaylandi, o.aciklama, o.onaylayan_ad_soyad FROM onay o "
+        "JOIN kullanici k ON k.id = o.onaylayan_id WHERE o.calisma_id = %s", (calisma,)).fetchall()
+    verilen = {kademe: {"kademe": kademe, "kullaniciAdi": ad, "adSoyad": tam_ad, "onaylandi": zaman.isoformat(), "aciklama": aciklama,
+                        "onaylayanAdSoyad": anlik_ad} for kademe, ad, tam_ad, zaman, aciklama, anlik_ad in satirlar}
     kademeler = calismanin_kademeleri(bag, calisma)
     siradaki = next((k for k in kademeler if k not in verilen), None)
     return {"kademeler": list(kademeler), "verilen": [verilen[k] for k in kademeler if k in verilen], "siradaki": siradaki}
@@ -88,8 +89,8 @@ def onayla(bag: psycopg.Connection, gun: Gun, kullanici: Kullanici, aciklama: st
     if siradaki == durum["kademeler"][-1]:  # type: ignore[index]  # T-87: günü kapatacak onay ay sonu kuralına bağlı
         ay_sonu_kapanisini_denetle(bag, gun)
         ay_sonu_islem_kapanisini_denetle(bag, gun)  # T-107: önce bakiye, sonra işlem; ilk tutan 409 döner
-    bag.execute("INSERT INTO onay (calisma_id, kademe, onaylayan_id, aciklama) VALUES (%s, %s, %s, %s)",
-                (calisma, siradaki, kullanici.id, aciklama.strip()[:1000]))
+    bag.execute("INSERT INTO onay (calisma_id, kademe, onaylayan_id, aciklama, onaylayan_ad_soyad) VALUES (%s, %s, %s, %s, %s)",
+                (calisma, siradaki, kullanici.id, aciklama.strip()[:1000], kullanici.ad_soyad[:200]))  # T-89: o anki ad soyad kayda
     denetim.yaz(bag, "onay_verildi", kullanici_id=kullanici.id, kullanici_adi=kullanici.kullanici_adi, nesne=f"calisma:{calisma}",
                 ayrinti={**gun.denetim(), "kademe": siradaki}, adres=adres)
     if siradaki == durum["kademeler"][-1]:  # type: ignore[index]  # zincirin sonu: tek kademede hazırlayan, üçte onaylayan

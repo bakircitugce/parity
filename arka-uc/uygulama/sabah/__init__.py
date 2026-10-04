@@ -18,6 +18,12 @@ Dosyalar (her biri tek iş):
   akis.py            akışın kendisi (çek → kaydet → yükle → karşılaştır) ve sonucun sayıları
   ayar.py            bayrağın ekrana taşınması (oturum gövdesi; hafif — oturum.py her istekte yükler)
   api.py             POST /api/gunler/{tarih}/sabah-baslat; posta kaynağının ayardan kurulması
+  kok.py             gün klasörlerinin kökü: ekranda seçilen yer (kalıcı, göç 0028), seçilmediyse ortam ayarı; seçilen yolun denenmesi
+  durum_api.py       GET /api/gunler/{tarih}/sabah (o gün sabah çalıştı mı + kök) ve PUT /api/sabah/klasor (kökün yeri)
+
+Ürün sahibinin iki eki (04.10.2026): o gün sabah en az bir kez başarıyla çalıştıysa düğme "E-postaları yeniden kontrol et" der (bilgi
+sunucudan: denetim kaydındaki sabah_baslatildi — durum_api.py); günün klasörünün yeri ilk kullanımda sorulur, sonra bir daha sorulmaz
+(kok.py).
 
 Ortak kutu: Outlook'ta posta kutusu önce Namespace.Folders'ta (profildeki kutular) aranır — IT "tam erişim" verince ortak kutu Outlook'a
 kendiliğinden eklenir ve klasör ağacının tamamı orada görünür. Bulunamazsa GetSharedDefaultFolder'a düşülür: kutu profilde değil ama

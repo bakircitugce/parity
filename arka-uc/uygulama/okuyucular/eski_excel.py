@@ -11,7 +11,7 @@ from __future__ import annotations
 
 import xlrd
 
-from .tablo import OkumaHatasi
+from .teknik_hata import teknik_hata
 
 
 def satirlar(icerik: bytes) -> list[list[object]]:
@@ -20,7 +20,7 @@ def satirlar(icerik: bytes) -> list[list[object]]:
         kitap = xlrd.open_workbook(file_contents=icerik, on_demand=True)
         sayfa = kitap.sheet_by_index(0)
     except Exception as hata:  # bozuk ya da BIFF olmayan dosya (xlrd birçok özel hata türü fırlatır)
-        raise OkumaHatasi("dosya", f"eski Excel (.xls) dosyası açılamadı: {type(hata).__name__}") from None
+        raise teknik_hata("xls_acilamadi", hata) from None  # T-102: istisnanın adı günlükte, cümlede değil
     cikti: list[list[object]] = []
     for r in range(sayfa.nrows):
         satir: list[object] = []

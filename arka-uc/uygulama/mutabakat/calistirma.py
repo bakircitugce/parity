@@ -101,7 +101,8 @@ def _calistir(bag: psycopg.Connection, gun: Gun, kullanici: Kullanici, adres: st
     ekstre_no = {id(belge): saklama.ekstreyi_sakla(bag, dosya_id, sira, belge, hesap_no) for dosya_id, sira, belge in belgeler}
     ayar = {"tolerans": f"{tolerans:f}", "tarih_bazi": tarih_bazi, "kesim_saati": kesim_saati.strftime("%H:%M"),
             "onay_kademesi": onay_kademesi}  # T-62: çalıştırma kendi onay zincirini taşır
-    calisma = saklama.calismayi_kaydet(bag, gun, sonuc, ayar, okuma.ozetler(), kullanici.id, rapor_no, ekstre_no, neden)
+    calisma = saklama.calismayi_kaydet(bag, gun, sonuc, ayar, okuma.ozetler(), kullanici.id, rapor_no, ekstre_no, neden,
+                                       baslatan_ad_soyad=kullanici.ad_soyad)  # T-89: rapor çalıştıranı o anki adıyla yazar
     if vadeli is not None:
         islemleri_sakla(bag, calisma, vadeli, ekstre_no)
     denetim.yaz(bag, "mutabakat_calistirildi", kullanici_id=kullanici.id, kullanici_adi=kullanici.kullanici_adi, nesne=f"calisma:{calisma}",

@@ -8,7 +8,8 @@ insana düşer (dogrulama). Kaynak: satır = sayfadaki OCR satırı, sütun = sa
 
 Araç: `TESSERACT_KOMUTU` (yoksa PATH'teki `tesseract`, Windows'ta Program Files); dil dosyaları `TESSDATA_PREFIX` (yoksa geliştirici
 klasörü arka-uc/.tessdata, yoksa sistemdeki). Kutu imajı Tesseract'ı apt ile taşır. Araç yoksa okuma "okuyucu_yok" der (sessiz değil).
-Sonuçlar içerik özetine göre süreç içinde önbelleklenir (aynı belge her okumada yeniden OCR edilmez).
+Sayfa sayfa okunur ve okunan sayfa süreç içinde paylaşılır (ocr_sayfa.py, T-58): tespit belgenin yalnız başını okur (`tanima_satirlari`),
+asıl okuma aynı sayfaları yeniden okumaz; aracın her hatası sayılır (ocr_araci.py).
 
 Yön (T-117, ocr_yon.py): gerçek VakıfBank taramaları 180° ters geliyor; düz okumanın sözcük güveni düşükse yön Tesseract OSD ile bulunur,
 görüntü döndürülür, sayfa yeniden okunur; okuyucular döndürülmüş görüntüyü alır (hücre yeniden okumaları aynı koordinatlarda).
@@ -16,7 +17,6 @@ görüntü döndürülür, sayfa yeniden okunur; okuyucular döndürülmüş gö
 
 from __future__ import annotations
 
-import hashlib
 import io
 import os
 import re
@@ -24,13 +24,13 @@ import shutil
 import subprocess
 from dataclasses import dataclass, replace
 from decimal import Decimal
-from functools import lru_cache
 from pathlib import Path
 
 from .. import para
-from . import ocr_yon
+from . import ocr_araci, ocr_sayfa
 from .pdf_metin import duz_yazi
 from .tablo import OkumaHatasi
+from .teknik_hata import teknik_hata
 
 DPI = 300
 DIL = "tur"
@@ -84,16 +84,17 @@ def _ortam() -> dict[str, str]:
     return ortam
 
 
+@ocr_araci.izlenir  # T-58: hata yutulsa da sayılır (geçici hatayla çıkmış sonuç saklanmasın)
 def _tesseract(png: bytes, ek_args: list[str]) -> str:
     komut = tesseract_komutu()
     if komut is None:
         raise OkumaHatasi("okuyucu_yok", "görüntüden okuma aracı (Tesseract) kurulu değil; görüntü PDF okunamaz")
-    try:
+    try:  # T-102: istisnanın adı ve aracın (İngilizce) hata çıktısı günlükte (teknik_hata), cümlede değil
         sonuc = subprocess.run([komut, "stdin", "stdout", *ek_args], input=png, capture_output=True, env=_ortam(), timeout=180)
     except (OSError, subprocess.TimeoutExpired) as hata:
-        raise OkumaHatasi("dosya", f"görüntüden okuma çalıştırılamadı: {type(hata).__name__}") from None
+        raise teknik_hata("ocr_calismadi", hata) from None
     if sonuc.returncode != 0:
-        raise OkumaHatasi("dosya", f"görüntüden okuma başarısız: {sonuc.stderr.decode('utf-8', 'replace').strip()[:120]}")
+        raise teknik_hata("ocr_hata_verdi", ayrinti=f"çıkış {sonuc.returncode}: {sonuc.stderr.decode('utf-8', 'replace').strip()}")
     return sonuc.stdout.decode("utf-8", "replace")
 
 
@@ -103,17 +104,19 @@ def _png(resim) -> bytes:  # type: ignore[no-untyped-def]
     return tampon.getvalue()
 
 
-def sayfa_goruntuleri(icerik: bytes, dpi: int = DPI) -> list:  # type: ignore[type-arg]
-    """PDF sayfaları gri görüntü olarak (PIL). Açılamazsa OkumaHatasi("dosya")."""
+@ocr_araci.izlenir  # T-58: çizim hatası da sayılır (bellek gibi geçici bir neden olabilir)
+def sayfa_goruntuleri(icerik: bytes, dpi: int = DPI, sayfa_no: int | None = None) -> list:  # type: ignore[type-arg]
+    """PDF sayfaları gri görüntü olarak (PIL); `sayfa_no` verilirse yalnız o sayfa (1'den; yoksa []). Açılamazsa OkumaHatasi("dosya")."""
     try:
         import pypdfium2 as pdfium  # noqa: PLC0415 — ağır bağımlılık yalnız gerektiğinde
 
         pdf = pdfium.PdfDocument(icerik)
-        return [pdf[i].render(scale=dpi / 72).to_pil().convert("L") for i in range(len(pdf))]
+        sayfalar = range(len(pdf)) if sayfa_no is None else range(sayfa_no - 1, min(sayfa_no, len(pdf)))
+        return [pdf[i].render(scale=dpi / 72).to_pil().convert("L") for i in sayfalar]
     except OkumaHatasi:
         raise
     except Exception as hata:  # bozuk PDF ya da çizim hatası
-        raise OkumaHatasi("dosya", f"PDF görüntüye çevrilemedi: {type(hata).__name__}") from None
+        raise teknik_hata("pdf_goruntulenemedi", hata) from None  # T-102: istisnanın adı günlükte, cümlede değil
 
 
 def _satirlar(resim, sayfa_no: int) -> list[OcrSatir]:  # type: ignore[no-untyped-def]
@@ -138,21 +141,19 @@ def _osd(resim) -> str:  # type: ignore[no-untyped-def]
     return _tesseract(_png(resim), ["--psm", "0"])
 
 
-@lru_cache(maxsize=64)
-def _ocr(ozet: str, icerik: bytes) -> tuple[tuple, tuple[OcrSatir, ...]]:  # type: ignore[type-arg]
-    goruntuler: list = []  # type: ignore[type-arg]  # yönü düzeltilmiş sayfalar: okuyucu hücreyi bu görüntüden yeniden okur
-    satirlar: list[OcrSatir] = []
-    for sayfa_no, resim in enumerate(sayfa_goruntuleri(icerik), start=1):
-        resim, sayfa_satirlari = ocr_yon.yonu_duzelt(resim, _satirlar(resim, sayfa_no), sayfa_no, _satirlar, _osd)  # T-117: ters tarama
-        goruntuler.append(resim)
-        satirlar += sayfa_satirlari
-    return tuple(goruntuler), tuple(satirlar)
+def _sayfa_ciz(icerik: bytes, sayfa_no: int) -> list:  # type: ignore[type-arg]
+    return sayfa_goruntuleri(icerik, sayfa_no=sayfa_no)
 
 
 def oku(icerik: bytes) -> tuple[list, list[OcrSatir]]:  # type: ignore[type-arg]
-    """(sayfa görüntüleri, OCR satırları). Aynı içerik süreç içinde bir kez okunur."""
-    goruntuler, satirlar = _ocr(hashlib.sha256(icerik).hexdigest(), icerik)
-    return list(goruntuler), list(satirlar)
+    """(yönü düzeltilmiş sayfa görüntüleri — okuyucu hücreyi bunlardan yeniden okur, OCR satırları); bütün sayfalar. Okunmuş sayfa
+    süreç içinde yeniden okunmaz (ocr_sayfa.py; yön: ocr_yon.py, T-117)."""
+    return ocr_sayfa.sayfalari_oku(icerik, _sayfa_ciz, _satirlar, _osd)
+
+
+def tanima_satirlari(icerik: bytes) -> list[OcrSatir]:
+    """Tür tespiti için belgenin başı: ilk ocr_sayfa.TANIMA_SATIRI OCR satırı tamamlanana kadarki sayfalar (bütün belge okunmaz)."""
+    return ocr_sayfa.sayfalari_oku(icerik, _sayfa_ciz, _satirlar, _osd, satir_esigi=ocr_sayfa.TANIMA_SATIRI)[1]
 
 
 def hucre_oku(resim, sol: int, ust: int, sag: int, alt: int, karakterler: str = "0123456789.,-") -> str:  # type: ignore[no-untyped-def]

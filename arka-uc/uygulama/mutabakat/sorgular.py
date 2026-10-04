@@ -15,6 +15,7 @@ from decimal import Decimal
 import psycopg
 
 from ..aciklama import dil_sec, metin, yaz
+from ..aciklama_uyari import eski_kaydi_coz
 from ..para import duz_yaz
 from .fark_izi import HAREKET_SINIRI, IzHareketi, aranan_fark, iz_bul
 from .gun import Gun
@@ -24,7 +25,7 @@ def tutar_metni(tutar: object) -> str | None:
     return None if tutar is None else duz_yaz(tutar)  # type: ignore[arg-type]
 
 
-_OZET = ("SELECT c.id, c.baslatildi, c.rapor_dosyasi, c.uyarilar, c.ayarlar, k.kullanici_adi FROM mutabakat_calismasi c "
+_OZET = ("SELECT c.id, c.baslatildi, c.rapor_dosyasi, c.uyarilar, c.ayarlar, k.kullanici_adi, c.baslatan_ad_soyad FROM mutabakat_calismasi c "
           "LEFT JOIN kullanici k ON k.id = c.baslatan_id ")
 
 
@@ -42,10 +43,12 @@ def calismanin_ozeti(bag: psycopg.Connection, calisma: int) -> dict[str, object]
 def _ozet(bag: psycopg.Connection, satir: tuple | None) -> dict[str, object] | None:
     if satir is None:
         return None
-    kimlik, zaman, rapor, uyarilar, ayarlar, baslatan = satir
+    kimlik, zaman, rapor, uyarilar, ayarlar, baslatan, baslatan_ad_soyad = satir
     sayilar = dict(bag.execute("SELECT sonuc, count(*) FROM mutabakat WHERE calisma_id = %s GROUP BY sonuc", (kimlik,)).fetchall())
-    return {"id": kimlik, "baslatildi": zaman.isoformat(), "baslatan": baslatan or "", "raporDosyasi": rapor,
-            "uyarilar": uyarilar, "ayarlar": ayarlar, "sayilar": sayilar}
+    # T-88: T-96'dan önceki kalıpsız uyarı kalıbına çözülür (cümle aynı kalır): İngilizce ekran ve rapor eski günü de kendi dilinde yazar.
+    # T-89: "baslatanAdSoyad" çalıştıranın çalıştırma anındaki ad soyadı (boş: eski kayıt ya da adı yoktu); "baslatan" kimliktir (kullanıcı adı)
+    return {"id": kimlik, "baslatildi": zaman.isoformat(), "baslatan": baslatan or "", "baslatanAdSoyad": baslatan_ad_soyad, "raporDosyasi": rapor,
+            "uyarilar": None if uyarilar is None else [eski_kaydi_coz(u) for u in uyarilar], "ayarlar": ayarlar, "sayilar": sayilar}
 
 
 def neden_metni(sebep: str, ayrinti: dict[str, object], dil: str) -> str:

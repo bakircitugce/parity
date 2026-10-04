@@ -138,17 +138,19 @@ def ekstreyi_sakla(bag: psycopg.Connection, dosya_id: int, sira: int, belge: Gun
 
 
 def calismayi_kaydet(bag: psycopg.Connection, gun: Gun, sonuc: GunSonucu, ayar: dict[str, object], dosya_ozetleri: list[str],
-                     kullanici_id: int, rapor_satiri_no: dict[int, int], ekstre_no: dict[int, int], neden: str = "yeniden çalıştırıldı") -> int:
+                     kullanici_id: int, rapor_satiri_no: dict[int, int], ekstre_no: dict[int, int], neden: str = "yeniden çalıştırıldı",
+                     baslatan_ad_soyad: str = "") -> int:
     """Günün önceki geçerli çalıştırmasını geçersiz kılar, yenisini ve sonuçlarını yazar; çalıştırma numarasını döner.
-    `rapor_satiri_no`: rapor satır numarası → kayıt; `ekstre_no`: id(GunBelgesi) → ekstre kaydı."""
+    `rapor_satiri_no`: rapor satır numarası → kayıt; `ekstre_no`: id(GunBelgesi) → ekstre kaydı. `baslatan_ad_soyad` (T-89): çalıştıranın
+    o anki ad soyadı — rapor kişiyi bundan yazar (profilde sonradan değişse de aynı kalır)."""
     assert sonuc.tarih == gun.tarih
     bag.execute("UPDATE mutabakat_calismasi SET durum = 'gecersiz', gecersiz_nedeni = %s WHERE sirket_id = %s AND tarih = %s AND durum = 'gecerli'",
                 (neden[:200], gun.sirket_id, gun.tarih))
     uyarilar = Jsonb([u.kayit() for u in sonuc.uyarilar])  # okunamayan dosyada dosya adı ve hata kodu da (T-96, kapsam.Uyari)
     calisma = bag.execute(
-        "INSERT INTO mutabakat_calismasi (sirket_id, tarih, ayarlar, dosya_ozetleri, baslatan_id, uyarilar, rapor_dosyasi) "
-        "VALUES (%s, %s, %s, %s, %s, %s, %s) RETURNING id",
-        (gun.sirket_id, gun.tarih, Jsonb(ayar), Jsonb(dosya_ozetleri), kullanici_id, uyarilar, sonuc.rapor_dosyasi),
+        "INSERT INTO mutabakat_calismasi (sirket_id, tarih, ayarlar, dosya_ozetleri, baslatan_id, uyarilar, rapor_dosyasi, baslatan_ad_soyad) "
+        "VALUES (%s, %s, %s, %s, %s, %s, %s, %s) RETURNING id",
+        (gun.sirket_id, gun.tarih, Jsonb(ayar), Jsonb(dosya_ozetleri), kullanici_id, uyarilar, sonuc.rapor_dosyasi, baslatan_ad_soyad[:200]),
     ).fetchone()[0]
     for s in sonuc.sonuclar:
         bag.execute(

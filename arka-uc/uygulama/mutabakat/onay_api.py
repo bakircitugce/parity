@@ -59,8 +59,9 @@ def ok_kaydet(govde: OkIstegi, istek: Request, gun: Gun = Depends(gunu_coz), kul
         raise UygulamaHatasi(409, "ok_zaten_var", "Bu ekibin OK'si zaten kayıtlı; değiştirmek için önce geri alın")
     ozetler = [o for (o,) in bag.execute("SELECT d.ozet FROM gun_dosyasi g JOIN dosya d ON d.id = g.dosya_id WHERE g.sirket_id = %s "
                                           "AND g.tarih = %s ORDER BY d.id", (gun.sirket_id, gun.tarih)).fetchall()]
-    bag.execute("INSERT INTO gun_ok (sirket_id, tarih, ekip, bildiren, kaydeden_id, dosya_ozetleri) VALUES (%s, %s, %s, %s, %s, %s)",
-                (gun.sirket_id, gun.tarih, govde.ekip, govde.bildiren.strip(), kullanici.id, Jsonb(ozetler)))
+    bag.execute("INSERT INTO gun_ok (sirket_id, tarih, ekip, bildiren, kaydeden_id, dosya_ozetleri, kaydeden_ad_soyad) "
+                "VALUES (%s, %s, %s, %s, %s, %s, %s)",  # T-89: kaydedenin o anki ad soyadı kayda (teyit.teyit_ver ile aynı)
+                (gun.sirket_id, gun.tarih, govde.ekip, govde.bildiren.strip(), kullanici.id, Jsonb(ozetler), kullanici.ad_soyad[:200]))
     denetim.yaz(bag, "ok_kaydedildi", kullanici_id=kullanici.id, kullanici_adi=kullanici.kullanici_adi, nesne=gun.etiket,
                 ayrinti={**gun.denetim(), "ekip": govde.ekip, "bildiren": govde.bildiren.strip(), "dosya_sayisi": len(ozetler)},
                 adres=istemci_adresi(istek))

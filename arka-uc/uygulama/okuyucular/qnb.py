@@ -6,6 +6,11 @@ Satırlar (pdf_metin duzen=True): "Hesap Hareketleri  gg/aa/yyyy", "IBAN : TR…
 "VKN : …", "Şube : …", "Tarih Aralığı : gg/aa/yyyy - gg/aa/yyyy", "Hareket Tipi : Tümü", başlık "İşlem Tarihi Kanal* İşlem Açıklaması Tutar
 Bakiye", "DEVREDEN BAKİYE ###,###.##" (açılış), hareket satırları "gg/aa/yyyy ŞB açıklama ±tutar bakiye" (İngilizce yazım) + açıklamanın devam
 satırı ("Al.Hs:… Şube"), dipnot "Bu doküman bilgi amaçlı…", "*ŞB: Şube …", "Sayfa: 1/1".
+- 🔴 ÇOK SAYFALI BELGE (T-142; Tuğçe 04.10.2026, gerçek 31.07 ay sonu ekstresi, 2 sayfa): her sayfanın altında "Sayfa: 1/2"; tablo
+  sonraki sayfada başlıksız sürer; belgenin sonu (dipnot, *ŞB) yalnız son sayfada. Okuyucu ilk "Sayfa:" satırında duruyordu: 2. sayfanın
+  hareketleri hiç okunmadı, kapanış 1. sayfanın son bakiyesi oldu — 1. sayfa kendi içinde zincir tuttuğundan hiçbir denetim görmedi.
+  Şimdi son olmayan sayfanın altlığından sonra o sayfanın kalanı (süs karakterleri) atlanır, tablo sonraki sayfada sürer; altlığın
+  söylediği son sayfaya varılmadan tablo biterse (sayfa eksik) OKUNAMADI.
 - IBAN açıksa sağlamalı; maskeliyse (ay sonu seti: "Iban TR** 9999 9*** **** **** 0010 01") yıldızlı yazım hesap kimliği olur,
   hesaba bağlama T-48 deseni + banka ipucu QNB + para birimiyle. Para birimi "Hesap Adı"nın ilk sözcüğü (TL → TRY). Dönem ortak
   kural (ekstre.donem_cozumu; ay boyu dönem son gününe, T-115).
@@ -37,7 +42,8 @@ _TARIH_CIFTI = re.compile(r"(\d{2})/(\d{2})/(\d{4})\s*-\s*(\d{2})/(\d{2})/(\d{4}
 _DEVIR = re.compile(rf"devreden bakiye\s+({_TUTAR})\s*$")
 _HAREKET = re.compile(rf"^\s*(\d{{2}})/(\d{{2}})/(\d{{4}})\s+(\S+)\s+(.*?)\s+({_TUTAR})\s+({_TUTAR})\s*$")
 _TUTAR_CIFTI = re.compile(rf"{_TUTAR}\s+{_TUTAR}\s*$")
-_SON = ("bu dokuman bilgi amacli", "*sb:", "sayfa:")
+_BITIS = ("bu dokuman bilgi amacli", "*sb:")  # belgenin sonu: yalnız son sayfada
+_SAYFA = re.compile(r"sayfa:\s*(\d+)\s*/\s*(\d+)")  # her sayfanın altlığı ("Sayfa: 1/2")
 
 
 def _tutar(yazi: str) -> object:
@@ -100,11 +106,21 @@ class QnbPdf:
     def _tablo(satirlar: list[Satir]) -> tuple[object, Kaynak, list[Hareket]]:
         acilis = acilis_kaynak = None
         hareketler: list[Hareket] = []
+        atlanan_sayfa = son_sayfa = None
         for s in satirlar:
+            if s.sayfa == atlanan_sayfa:
+                continue  # son olmayan sayfanın altlığından sonrası (süs karakterleri)
             duz = duz_yazi(s.metin).strip()
             if not duz:
                 continue
-            if duz.startswith(_SON):
+            son_sayfa = s.sayfa
+            if duz.startswith(_BITIS):
+                break
+            if duz.startswith("sayfa:"):
+                e = _SAYFA.match(duz)
+                if e and int(e.group(1)) < int(e.group(2)):
+                    atlanan_sayfa = s.sayfa  # 🔴 tablo sonraki sayfada sürer (T-142)
+                    continue
                 break
             e = _DEVIR.search(duz)
             if e:
@@ -130,6 +146,9 @@ class QnbPdf:
             raise OkumaHatasi("deger", f"sayfa {s.sayfa} satır {s.no} tanınmadı: '{s.metin.strip()[:40]}' (hareket satırı 'gg/aa/yyyy kanal açıklama ±tutar bakiye' beklenir)")
         if acilis is None:
             raise OkumaHatasi("deger", "'DEVREDEN BAKİYE' (açılış) satırı bulunamadı")
+        toplam = max((int(e.group(2)) for s in satirlar if (e := _SAYFA.match(duz_yazi(s.metin).strip()))), default=0)
+        if son_sayfa is not None and son_sayfa < toplam:
+            raise OkumaHatasi("deger", f"belge {toplam} sayfa ama tablo {son_sayfa}. sayfada bitti (sonraki sayfa eksik)")
         return acilis, acilis_kaynak, hareketler  # type: ignore[return-value]
 
 

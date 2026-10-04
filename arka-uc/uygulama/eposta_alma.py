@@ -32,6 +32,7 @@ from . import denetim
 from .dosya_turu import tespit_et
 from .kullanicilar import Kullanici
 from .mutabakat.gun import Gun
+from .okuma_onbellegi import onbellek as okuma_onbellegi
 from .okuyucular import eposta, eposta_cevabi
 from .okuyucular.tablo import OkumaHatasi
 from .sirketler import belgenin_sirketleri, erisilebilir
@@ -78,7 +79,7 @@ def _hedef_gunler(bag: psycopg.Connection, gun: Gun, ad: str, icerik: bytes, kul
 def _parca_kaydet(bag: psycopg.Connection, ust_id: int, ad: str, icerik: bytes, gun: Gun | None, kullanici: Kullanici, adres: str,
                   gune_ekle: GuneEkle) -> Parca:
     ozet = hashlib.sha256(icerik).hexdigest()
-    tespit = tespit_et(icerik, ad)
+    tespit = okuma_onbellegi.tespit(bag, icerik, ad)  # T-58: aynı ek yeniden gelince görüntüden yeniden okunmaz
     satir = bag.execute(
         "INSERT INTO dosya (ozet, ad, tur, bicim, boyut, icerik, kaynak, ust_dosya_id, yukleyen_id) "
         "VALUES (%s, %s, %s, %s, %s, %s, 'posta', %s, %s) ON CONFLICT (ozet) DO NOTHING RETURNING id, tur, bicim",
