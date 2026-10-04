@@ -3,10 +3,16 @@ Ekstre doğrulaması (T-13) — okunan belgenin kendi içinde ve bir önceki bel
 
 Üç denetim, birbirinden bağımsız kaynaklarla (aynı sayının iki kez okunması doğrulama sayılmaz):
 1. hareketler        açılış + hareketler = kapanış (belgenin üç ayrı yerinden). Hareketsiz belgede açılış = kapanış.
-2. süreklilik        önceki ekstrenin kapanışı = bu ekstrenin açılışı (iki ayrı belgeden). İki belge arasında en çok BİR belgesiz
-                     İŞ GÜNÜ hoş görülür (T-38, takvim.py; eski kural 4 takvim günüydü): Cuma → Pazartesi 0, Perşembe → Pazartesi 1
-                     (Cuma) → denenir; Çarşamba → Pazartesi 2 → denenemez, arada eksik belge olabilir. Hafta sonu ve tatil (liste)
-                     boşluk sayılmaz; bir günlük hoşgörü listede olmayan tatili ve tek günlük aksamayı karşılar.
+2. süreklilik        önceki ekstrenin kapanışı = bu ekstrenin açılışı (iki ayrı belgeden) — YALNIZ önceki ekstre bir önceki İŞ
+                     GÜNÜNÜNSE (takvim.aradaki_is_gunleri, T-38): Cuma → Pazartesi arada iş günü yok → denenir. Arada belgesiz iş
+                     günü varsa (Perşembe → Pazartesi: Cuma) ZİNCİR KESİK: o günün hareketleri bilinmez, iki rakamın tutmaması belgenin
+                     tutarsızlığı değildir → denetim yapılamaz (`sureklilik_zincir_kesik`: önceki tarih, eksik iş günü sayısı, ilk
+                     eksik gün). Hafta sonu, tatil (liste) ve hafta sonuna düşen ay sonu günü (T-105) boşluk sayılmaz; listede olmayan
+                     tatil zincir kesik görünür (liste düzeltilince düzelir). Tek kural (ürün sahibi onayı 04.10.2026): eski "4 takvim günü"
+                     ve "bir belgesiz iş günü hoş görülür" (T-38) kuralları buna girdi, "çok eski" (`sureklilik_cok_eski`) artık
+                     üretilmez — eski kayıtlarda cümlesi durur. 🔴 Eylül toplu koşusu (04.10): bir gün ekstre gelmeyince ya da gün
+                     yüklenmeyince ertesi günün ekstresi "kendi içinde tutmuyor" diye OKUNAMADI görünüyordu (Akbank, Garanti TL, İş
+                     Bankası, QNB, VakıfBank; günlerce).
                      Önceki ekstre başka para birimindeyse denenemez (sayıların eşitliği kanıt değildir — GPT S4).
 3. banka toplamları  bankanın belgeye yazdığı borç/alacak toplamları = hareketlerin toplamları (varsa; zorunlu değil).
 
@@ -17,6 +23,8 @@ demek değildir; otomatik OK verilmez, insan bakar. Her denetim tutarlarıyla bi
 yalnız "önceki ekstre sistemde yok" yüzündense — karşılaştırma motoru tutarları eşit hesabı notlu OK sayar
 (`yalniz_ilk_gun`). Önceki günün kapanışı BELİRSİZSE (o gün için farklı kapanışlı birden çok belge, `OncekiBelirsiz`)
 bu "ilk gün" değildir: süreklilik yine yapılamaz ama hesap DOĞRULANAMADI kalır; dünkü çatışma çözülünce düzelir.
+Zincir kesik de aynı biçimde ayrılır (`yalniz_zincir_kesik`, 04.10.2026): belge kendi içinde tuttu ve tek eksik zincirin kesik olması —
+motor tutarları eşit hesabı notlu OK sayar (not: zincir kesik …), değilse olağan FARK.
 Toplamlar iki bağımsız yoldan hesaplanır (para.topla).
 Açıklama kod ve değerle tutulur; cümle aciklama.py'de iki dilde kurulur (Türkçesi `aciklama` alanında da durur).
 """
@@ -31,9 +39,7 @@ from decimal import Decimal
 from .okuyucular.ekstre import Ekstre
 from .aciklama import yaz
 from .para import duz_yaz, topla
-from .takvim import aradaki_is_gunu_sayisi
-
-EN_COK_BELGESIZ_IS_GUNU = 1  # iki belge arasında hoş görülen belgesiz iş günü (eski kural: 4 takvim günü)
+from .takvim import aradaki_is_gunleri
 
 
 @dataclass(frozen=True)
@@ -78,11 +84,20 @@ class Dogrulama:
         """Sorunlu denetimler kod ve değerleriyle (sonucun nedenine girer; her dilde yeniden kurulur)."""
         return [{"kod": d.kod, "degerler": d.degerler} for d in self.sorunlular() if d.kod]
 
+    def _yalniz_sureklilik(self, kod: str) -> bool:
+        """DOĞRULANAMADI'nın tek nedeni sürekliliğin `kod` yüzünden yapılamaması mı (belge kendi içinde tuttu)?"""
+        sorunlular = self.sorunlular()
+        return self.sonuc == "dogrulanamadi" and len(sorunlular) == 1 and sorunlular[0].ad == "sureklilik" and sorunlular[0].kod == kod
+
     def yalniz_ilk_gun(self) -> bool:
         """DOĞRULANAMADI'nın tek nedeni "önceki ekstre sistemde yok" mu? (belge kendi içinde tuttu; ilk gün istisnası, T-65).
-        Açılışı olmayan belge, çok eski ya da başka para birimindeki önceki ekstre, belirsiz önceki gün: hayır."""
-        sorunlular = self.sorunlular()
-        return self.sonuc == "dogrulanamadi" and len(sorunlular) == 1 and sorunlular[0].ad == "sureklilik"             and sorunlular[0].kod == "sureklilik_ilk_gun"
+        Açılışı olmayan belge, zinciri kesik ya da başka para birimindeki önceki ekstre, belirsiz önceki gün: hayır."""
+        return self._yalniz_sureklilik("sureklilik_ilk_gun")
+
+    def yalniz_zincir_kesik(self) -> bool:
+        """DOĞRULANAMADI'nın tek nedeni zincirin kesik olması mı (önceki ekstre bir önceki iş gününün değil; belge kendi içinde tuttu —
+        04.10.2026)? İlk gün, açılışı olmayan belge, başka para birimi, belirsiz önceki gün ya da ikinci bir sorun: hayır."""
+        return self._yalniz_sureklilik("sureklilik_zincir_kesik")
 
 
 def _d(ad: str, durum: str, kod: str, **degerler: object) -> Denetim:
@@ -100,18 +115,21 @@ def _hareketler(e: Ekstre) -> Denetim:
 
 
 def _sureklilik(e: Ekstre, onceki: OncekiEkstre | None, tatiller: Iterable[date] = ()) -> Denetim:
+    basi = e.donem_basi or e.tarih  # dönem ekstresi (ay sonu, T-115): açılış dönemin başındaki bakiye; boşluk dönem başına kadar sayılır
     if onceki is None:
         return _d("sureklilik", "yapilamadi", "sureklilik_ilk_gun")
     if isinstance(onceki, OncekiBelirsiz):  # dünün kapanışı belirsiz (mükerrer belge): ilk gün değil, tahmin de yok
-        if not onceki.tarih < e.tarih:
+        if not onceki.tarih < basi:
             raise ValueError("önceki ekstre bu ekstreden önceki bir güne ait olmalı")
         return _d("sureklilik", "yapilamadi", "sureklilik_onceki_belirsiz", onceki_tarih=onceki.tarih.isoformat())
     onceki_tarih, onceki_kapanis = onceki[0], onceki[1]
     onceki_para_birimi = onceki[2] if len(onceki) > 2 else e.para_birimi  # type: ignore[misc]
-    if not onceki_tarih < e.tarih:
+    if not onceki_tarih < basi:
         raise ValueError("önceki ekstre bu ekstreden önceki bir güne ait olmalı")
-    if aradaki_is_gunu_sayisi(onceki_tarih, e.tarih, tatiller) > EN_COK_BELGESIZ_IS_GUNU:  # T-38: iş günü sayılır, takvim günü değil
-        return _d("sureklilik", "yapilamadi", "sureklilik_cok_eski", onceki_tarih=onceki_tarih.isoformat())
+    eksikler = aradaki_is_gunleri(onceki_tarih, basi, tatiller)  # T-38: iş günü sayılır (hafta sonu, tatil, ay sonu Cumartesi değil)
+    if eksikler:  # zincir kesik (04.10.2026): aradaki günün hareketleri bilinmez; açılış ≠ önceki kapanış belgenin tutarsızlığı değildir
+        return _d("sureklilik", "yapilamadi", "sureklilik_zincir_kesik", onceki_tarih=onceki_tarih.isoformat(),
+                  eksik_gun_sayisi=len(eksikler), ilk_eksik_gun=eksikler[0].isoformat())
     if onceki_para_birimi != e.para_birimi:  # GPT S4: USD 100 ile TRY 100 "sürekli" değildir
         return _d("sureklilik", "yapilamadi", "sureklilik_para_birimi", onceki_tarih=onceki_tarih.isoformat(),
                   onceki_para_birimi=onceki_para_birimi, para_birimi=e.para_birimi)
@@ -139,6 +157,8 @@ def _banka_toplamlari(e: Ekstre) -> Denetim:
 def dogrula(e: Ekstre, onceki: OncekiEkstre | None, tatiller: Iterable[date] = ()) -> Dogrulama:
     """Ekstreyi üç denetimden geçirir. `onceki`: aynı IBAN'ın bundan önceki en yeni ekstresinin (tarih, kapanış[, para birimi]);
     `tatiller`: resmî tatil günleri (süreklilikte boşluk sayılmaz)."""
+    if e.bakiye_kaynagi == "hareketsiz_belge":  # T-118: yer tutucu bakiye çözülmedi — gerçek bakiye sanılmasın, belge insana düşer
+        return Dogrulama("okunamadi", (_d("hareketler", "tutmadi", "hareketsiz_bakiye_cozulmedi"),))
     denetimler = (_hareketler(e), _sureklilik(e, onceki, tatiller), _banka_toplamlari(e))
     durum = {d.ad: d.durum for d in denetimler}
     if "tutmadi" in durum.values():

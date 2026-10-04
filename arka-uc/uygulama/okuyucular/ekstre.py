@@ -8,6 +8,11 @@ Ekstre okuyucu düzeni (T-12) — bütün banka okuyucularının ortak dili ve h
   belge OKUNAMADI olur (OkumaHatasi); hiçbir değer tahminle doldurulmaz, hareket sessizce atlanmaz.
 - Belgenin kendi içinde tutarlı olup olmadığı (açılış + hareketler = kapanış…) burada değil, doğrulamada (T-13) bakılır.
 - Hiçbir okuyucu tanımazsa `okuyucu_yok`: bilinmeyen biçim de OKUNAMADI'dır, insana düşer.
+- Çok hesaplı belgede hesap başına kısmi sonuç (T-122): bir hesabın satırı okunamayınca belgenin tamamı düşmez; okuyucu
+  `OkumaSonucu(ekstreler, kismi)` döndürür — okunabilen hesaplar ekstre olur, okunamayan hesap `KismiHata` ile (hangi hesap, hangi
+  satır, neden) günün uyarısına gider (mutabakat/kapsam.py "hesap_okunamadi"). Liste döndüren okuyucular değişmez; `sonuclastir` iki
+  biçimi tek biçime getirir. Hiç ekstre okunamadıysa eskisi gibi OkumaHatasi (belge OKUNAMADI, nedenler birleşik). 🔴 Gerçek Akbank
+  belgesi (T-53, T-117): 7 hesaplık PDF'te bir hücre okunamayınca 7 hesap birden OKUNAMADI oluyordu.
 """
 
 from __future__ import annotations
@@ -15,6 +20,7 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 from datetime import date, timedelta
 from decimal import Decimal
+from collections.abc import Sequence
 from typing import Protocol
 
 from ..para import duz_yaz
@@ -64,6 +70,68 @@ class Ekstre:
     # Okuyucu belgenin bankasını biliyorsa (Citi: IBAN'ın yalnız son 2 hanesi görünür) hesap adayları bu bankayla daraltılır:
     # hesap listesindeki banka kodu ya da adında geçen ipucu ("CITI"). Boşsa bütün bankalar aday.
     banka_kodu: str = ""
+    # Dönem ekstresi (ay sonu: "01.06.2026 - 30.06.2026", T-115): `tarih` dönemin son (iş) günü, burada dönemin başı — süreklilik
+    # dönem başından önceki güne göre denetlenir (dogrulama.py, hazirlik.onceki_kapanis). Tek günlük ekstrede None.
+    donem_basi: date | None = None
+    # Hareketsiz, bakiyesiz belge (T-118; Garanti döviz "hareket olmadığından bakiye yazmıyor"): okuyucu bakiyeyi bilmez — "hareketsiz_belge"
+    # ile yer tutucu 0 döner; günün okuması (hazirlik.hareketsiz_bakiye) önceki günün kapanışını ("onceki_gun", tarihi yanında) ya da 0'ı
+    # ("sifir") koyar (Tuğçe 02.10: "ilgili gün için mutlaka bakiye var: ya geçmiş günün aynısı ya da 0"). Çözülmemiş belge doğrulamada
+    # OKUNAMADI: yer tutucu asla gerçek bakiye sanılmaz. "belge": bakiye belgeden okundu (olağan).
+    bakiye_kaynagi: str = "belge"
+    bakiye_kaynagi_tarihi: date | None = None
+    # Bakiyenin anı — anlık günlük belgede (Yapı Kredi günlük cetveli, "22/09/2026 tarih 08:00 itibari ile"; 04.10.2026) bakiye belgenin ANINA
+    # ait, hareketler bir önceki günlük gönderimden beri. "gun_basi": an, belgenin gününde iş başlamadan önce (sabah gönderimi); "gun_ici":
+    # günün içinde (13:45, 16:46); "": anlık belge değil (gün / dönem ekstresi) ya da anı bilinmiyor. Yüklendiği önceki güne çekilmesi:
+    # hazirlik.gune_cek kural 3. (Kapanış görüntüsünün `anlik`ı — mutabakat/kapanislar.py — başka şeydir.)
+    bakiye_ani: str = ""
+
+
+@dataclass(frozen=True)
+class KismiHata:
+    """Çok hesaplı belgede okunamayan BİR hesap (T-122): ötekiler ekstre olarak girer, bu hesap dosya uyarısıyla insana düşer.
+    `hesap`: IBAN ya da bankanın hesap no'su (ikisi de okunamadıysa "#sıra"); ekranda ve raporda kısaltılır (kapsam.hesap_kisalt).
+    `satir`: hatanın belgedeki satırı (OCR satırı), bilinmiyorsa None. `kod`: okuma hatasının kodu (OkumaHatasi.kod, iki dilde başlığı
+    aciklama_uyari.OKUMA_HATASI'nda); `neden`: okuyucunun Türkçe cümlesi."""
+
+    hesap: str
+    satir: int | None
+    kod: str
+    neden: str
+
+
+@dataclass(frozen=True)
+class OkumaSonucu:
+    """Bir okuyucunun dönüşü (T-122): okunan ekstreler + okunamayan hesaplar. Liste döndüren okuyucunun dönüşünü `sonuclastir` bu
+    biçime getirir; günün okuması (mutabakat/hazirlik.dosyayi_oku) yalnız bu biçimi görür."""
+
+    ekstreler: tuple[Ekstre, ...]
+    kismi: tuple[KismiHata, ...] = ()
+
+
+def sonuclastir(okuyucu_adi: str, donus: Sequence[Ekstre] | OkumaSonucu) -> OkumaSonucu:
+    """Okuyucunun dönüşünü tek biçime getirir. Hiç ekstre yoksa OkumaHatasi: kısmi hatalar varsa belgenin hepsi okunamamıştır —
+    tek hesapta onun kodu ve cümlesi olduğu gibi (tek hesaplı belgede T-122 öncesiyle aynı hata), birden çok hesapta nedenler
+    birleşik, kod hepsinde aynıysa o, değilse "deger". Ekstresiz ve hatasız dönüş de açık hatadır (boş liste sessizce geçmez)."""
+    sonuc = donus if isinstance(donus, OkumaSonucu) else OkumaSonucu(tuple(donus))
+    if sonuc.ekstreler:
+        return sonuc
+    if not sonuc.kismi:
+        raise OkumaHatasi("deger", f"{okuyucu_adi} belgede ekstre bulamadı")
+    if len(sonuc.kismi) == 1:
+        [tek] = sonuc.kismi
+        raise OkumaHatasi(tek.kod, tek.neden, tek.satir)
+    kodlar = {k.kod for k in sonuc.kismi}
+    nedenler = "; ".join(f"{k.hesap}: {k.neden}" for k in sonuc.kismi)
+    raise OkumaHatasi(kodlar.pop() if len(kodlar) == 1 else "deger", f"belgedeki {len(sonuc.kismi)} hesabın hiçbiri okunamadı — {nedenler}")
+
+
+def yalniz_ekstreler(sonuc: OkumaSonucu) -> list[Ekstre]:
+    """Katı biçim: kısmi okunan belge de OKUNAMADI. Bu yolu kullanan yer (eski `oku` çağrıları) okunamayan hesabı sessizce kaybetmez."""
+    if sonuc.kismi:
+        nedenler = "; ".join(f"{k.hesap}: {k.neden}" for k in sonuc.kismi)
+        toplam = len(sonuc.ekstreler) + len(sonuc.kismi)
+        raise OkumaHatasi(sonuc.kismi[0].kod, f"belgedeki {toplam} hesabın {len(sonuc.kismi)} tanesi okunamadı — {nedenler}")
+    return list(sonuc.ekstreler)
 
 
 def donem_gunu(bas: date, son: date) -> date | None:
@@ -79,6 +147,21 @@ def donem_gunu(bas: date, son: date) -> date | None:
     return None
 
 
+def donem_cozumu(bas: date, son: date) -> tuple[date, date | None]:
+    """Dönemli ekstrenin (günü, dönem başı) çifti. Tek günlük, ertesi sabaha ya da hafta sonuna uzanan dönem → (başladığı gün, None)
+    (donem_gunu). Başka çok günlü dönem → ay sonu ekstresi sayılır (🔴 T-115, 02.10.2026: Tuğçe'nin ay sonu klasörlerinde Ziraat, QNB,
+    Garanti ve İş Bankası bütün ayı kapsayan ekstre gönderiyor; eskiden hepsi "hangi güne ait olduğu tahmin edilmez" diye OKUNAMADI
+    oluyordu): kapanış dönemin son günündeki bakiyedir, ekstre dönemin SON gününe yazılır — hafta sonuna denk gelse de (31.05.2026
+    Pazar: Tuğçe'nin ay sonu kuralı "ay sonum o gündür", T-105) — ve dönem başı döner: süreklilik dönem başından önceki güne göre.
+    Geriye giden dönem OKUNAMADI."""
+    if son < bas:
+        raise OkumaHatasi("tarih", f"dönem sonu başından önce ({bas.isoformat()} - {son.isoformat()})")
+    gun = donem_gunu(bas, son)
+    if gun is not None:
+        return gun, None
+    return son, bas
+
+
 def bakiye_zincirini_denetle(hareketler: list[Hareket], acilis: Decimal | None = None) -> None:
     """İşlem sonrası bakiye sütunu olan tablolarda (İş Bankası, Garanti, Yapı Kredi) her satırın bakiyesi = bir öncekinin bakiyesi +
     tutarı olmalı; tutmazsa OKUNAMADI (satır söylenir): sırası bozuk ya da satırı eksik tablo tahminle okunmaz. Açılış bu sütundan
@@ -86,52 +169,62 @@ def bakiye_zincirini_denetle(hareketler: list[Hareket], acilis: Decimal | None =
     onceki = acilis
     for h in hareketler:
         if h.bakiye is None:
-            raise OkumaHatasi("tutar", f"{h.kaynak.satir}. satırdaki hareketin bakiyesi boş")
+            raise OkumaHatasi("tutar", f"{h.kaynak.satir}. satırdaki hareketin bakiyesi boş", h.kaynak.satir)
         if onceki is not None and onceki + h.tutar != h.bakiye:
             raise OkumaHatasi("deger", f"{h.kaynak.satir}. satırda bakiye zinciri tutmuyor: {duz_yaz(onceki)} + {duz_yaz(h.tutar)} ≠ "
-                                       f"{duz_yaz(h.bakiye)} (tablo sırası bozuk ya da satır eksik)")
+                                       f"{duz_yaz(h.bakiye)} (tablo sırası bozuk ya da satır eksik)", h.kaynak.satir)
         onceki = h.bakiye
 
 
 class EkstreOkuyucu(Protocol):
+    """Tablo okuyucusu. `oku` ekstre listesi döndürür; çok hesaplı okuyucu hesap başına kısmi sonuç verebilir (OkumaSonucu, T-122) —
+    `sonuclastir` ikisini de kabul eder."""
+
     ad: str
     surum: int
 
     def uygun_mu(self, satirlar: list[list[object]]) -> bool: ...
 
-    def oku(self, satirlar: list[list[object]]) -> list[Ekstre]: ...
+    def oku(self, satirlar: list[list[object]]) -> list[Ekstre] | OkumaSonucu: ...
 
 
 def okuyucular() -> tuple[EkstreOkuyucu, ...]:
     """Bilinen ekstre okuyucuları (tanıma ve okuma aynı listeyi kullanır)."""
-    from .etiketli import ETIKETLI  # döngüsel içe aktarma olmasın diye burada
+    from .denizbank_cevap import DENIZBANK_CEVAP  # döngüsel içe aktarma olmasın diye burada
+    from .etiketli import ETIKETLI
     from .garanti import GARANTI
     from .isbankasi import ISBANKASI
     from .isbankasi_metin import ISBANKASI_METIN
     from .ziraat_excel import ZIRAAT_EXCEL
 
-    return (ISBANKASI, ISBANKASI_METIN, GARANTI, ZIRAAT_EXCEL, ETIKETLI)  # bankaya özel okuyucular önce; ortak etiketli düzen sonra
+    # bankaya özel okuyucular önce; ortak etiketli düzen sonra. E-posta cevabı belgesi (eposta_cevabi.py) en önde: yalnız kendi işaretli
+    # belgesini tanır, o belgeyi de başka okuyucu sahiplenmez
+    return (DENIZBANK_CEVAP, ISBANKASI, ISBANKASI_METIN, GARANTI, ZIRAAT_EXCEL, ETIKETLI)
 
 
-def oku(icerik: bytes, bicim: str) -> list[Ekstre]:
-    """Dosyadaki ekstreler. Hiçbir okuyucu tanımazsa ya da okuma başarısızsa OkumaHatasi (belge OKUNAMADI)."""
+def okuma_sonucu(icerik: bytes, bicim: str) -> OkumaSonucu:
+    """Dosyadaki ekstreler ve (çok hesaplı belgede) okunamayan hesaplar (T-122). Hiçbir okuyucu tanımazsa ya da hiçbir hesap
+    okunamazsa OkumaHatasi (belge OKUNAMADI). Günün okuması bu yoldan geçer (mutabakat/hazirlik.dosyayi_oku)."""
     from .tablo import satirlari_oku
 
     if bicim == "mt940":  # düz metin SWIFT biçimi: tablo değil, kendi okuyucusu (T-22)
         from .mt940 import oku as mt940_oku
 
-        return mt940_oku(icerik)
-    if bicim == "pdf":  # metinli PDF: kendi okuyucu listesi (T-34e)
-        from .pdf import oku as pdf_oku
+        return sonuclastir("mt940", mt940_oku(icerik))
+    if bicim == "pdf":  # metinli ya da görüntü PDF: kendi okuyucu listeleri (T-34e, T-53)
+        from .pdf import okuma_sonucu as pdf_okuma_sonucu
 
-        return pdf_oku(icerik)
+        return pdf_okuma_sonucu(icerik)
     if bicim not in ("xlsx", "xls", "csv", "txt"):  # xls: İş Bankası hesap özeti (T-34c)
         raise OkumaHatasi("okuyucu_yok", f"{bicim} biçimi için ekstre okuyucusu henüz yok")
     satirlar = satirlari_oku(icerik, bicim)
     for okuyucu in okuyucular():
         if okuyucu.uygun_mu(satirlar):
-            ekstreler = okuyucu.oku(satirlar)
-            if not ekstreler:
-                raise OkumaHatasi("deger", f"{okuyucu.ad} belgede ekstre bulamadı")
-            return ekstreler
+            return sonuclastir(okuyucu.ad, okuyucu.oku(satirlar))
     raise OkumaHatasi("okuyucu_yok", "belge düzeni tanınmadı (bilinen bir banka ekstresi değil)")
+
+
+def oku(icerik: bytes, bicim: str) -> list[Ekstre]:
+    """Dosyadaki ekstreler, katı biçimde: bir hesabı bile okunamayan belge OKUNAMADI (T-122 öncesi sözleşme; okunamayan hesap bu yolda
+    sessizce kaybolmaz). Günün okuması kısmi sonucu taşıyan `okuma_sonucu`yu kullanır."""
+    return yalniz_ekstreler(okuma_sonucu(icerik, bicim))

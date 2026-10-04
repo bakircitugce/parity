@@ -3,7 +3,8 @@ Kanıt paketi (ZIP) — denetçiye "bu sonuç hangi dosyalardan, hangi ayarlarla
 
 İçerik (tanımlı liste, test edilir):
   OKUBENI.txt           paketin anlatımı ve özetlerin nasıl denetleneceği
-  icindekiler.json      gün, çalıştırma, ayarlar, onaylar, OK'ler, dosyalar ve pakette her parçanın SHA-256 özeti
+  icindekiler.json      gün, çalıştırma, ayarlar, onaylar, hazine ve muhasebe teyidi ("teyit": nereden · kim · ne zaman; ekip
+                        ekip ham kayıtları "oklar"da — T-120), dosyalar ve pakette her parçanın SHA-256 özeti
   rapor.xlsx            günün mutabakat raporu (işlem mutabakatı açıkken Investment / Loan / FX sayfalarıyla; OKUBENI onları da sayar)
   sonuclar.csv          sonuç tablosu (UTF-8, noktalı virgül, tutarlar 1234.56)
   denetim_kaydi.csv     o güne ait denetim kaydı (kim, ne zaman, ne yaptı)
@@ -23,6 +24,7 @@ import json
 import zipfile
 
 from .. import __version__
+from ..mutabakat.teyit import teyit_ozeti
 from .excel import excel_olustur
 from .islem_etiketleri import ISLEM_SAYFALARI
 from .stil import Marka
@@ -93,7 +95,7 @@ def paket_olustur(veri: RaporVerisi, kaynaklar: list[tuple[int, str, bytes]], de
         "urun": "Parity", "surum": __version__, "tarih": veri.tarih.isoformat(),
         "sirket": {"kod": veri.sirket_kodu, "ad": veri.sirket_adi},
         "calisma": {k: veri.calisma[k] for k in ("id", "baslatildi", "baslatan", "raporDosyasi", "ayarlar", "sayilar")},
-        "durum": "kapandi" if veri.kapali else "onay_bekliyor", "oklar": veri.oklar,
+        "durum": "kapandi" if veri.kapali else "onay_bekliyor", "oklar": veri.oklar, "teyit": teyit_ozeti(veri.oklar),
         "onaylar": [{k: v for k, v in o.items() if k != "adSoyad"} for o in veri.onay["verilen"]],  # type: ignore[union-attr]
         "secimler": veri.secimler,
         "dosyalar": [{k: d[k] for k in ("id", "ad", "tur", "bicim", "boyut", "ozet")} for d in veri.dosyalar],

@@ -8,7 +8,8 @@ Açılışta sırayla: şemanın eksiksiz ve değişmemiş olduğu denetlenir (g
 sınırlı hesabıyla buna yetkisi de yoktur), bağlantı havuzu açılır, hiç kullanıcı yoksa ayarlardaki ilk yönetici
 oluşturulur. Bunlardan biri olmazsa uygulama AÇILMAZ (fail-closed) ve hata şifreden ayıklanmış olarak yazılır.
 Durum değiştiren istekler özel başlık ister (istek_korumasi.py). API belge sayfaları kapalıdır.
-İşlem mutabakatı bayrağı (T-42a, ISLEM_MUTABAKATI) her isteğin başında ayardan istek bağlamına konur (islem_ayari.BayrakAktarimi).
+İşlem mutabakatı bayrağı (T-42a, ISLEM_MUTABAKATI) her isteğin başında ayardan istek bağlamına konur (islem_ayari.BayrakAktarimi);
+eksik ekstre taslağı bayrağı (T-134, EKSIK_EKSTRE_TASLAGI) da aynı yolla (eksik_ekstre_ayari.BayrakAktarimi).
 """
 
 from __future__ import annotations
@@ -26,8 +27,15 @@ from .mutabakat import api as mutabakat_api
 from .mutabakat import is_akisi_api, liste_api, okuma_api, onay_api, secim_api, toplama_api
 from .mutabakat import ay_api  # T-87 aylık mutabakat: GET /api/aylar/{ay}
 from .mutabakat import islem_api  # T-42a işlem mutabakatı: kredi / döviz "bugün işlem yok" beyanı (bayrak kapalıyken 404)
+from .mutabakat import ozet_api  # T-128 günün özeti: GET /api/gunler/{tarih}/ozet
+from .mutabakat import teyit_api  # T-120 hazine ve muhasebe teyidi: POST / DELETE /api/gunler/{tarih}/teyit
+from .mutabakat import yeniden_acma_api  # T-106 kapanmış günü yeniden açma: POST /api/gunler/{tarih}/yeniden-ac (ayar kapalıyken 403)
+from .mutabakat import eksik_ekstre_api  # T-134 eksik ekstre e-postası taslakları (.eml; bayrak kapalıyken 404)
+from . import eksik_ekstre_ayari
 from . import ayar_api, pano, pano_donem, sirketler, takvim_api
 from .rapor import api as rapor_api
+from .rakam_yeri import api as rakam_yeri_api  # T-132 rakamın yeri: GET /api/gunler/{tarih}/rakam-yeri (ayar kapalıyken 404)
+from .sabah import api as sabah_api  # T-135 sabah tek tuş: POST /api/gunler/{tarih}/sabah-baslat (ayar kapalıyken 404)
 from .arayuz_sunumu import arayuzu_bagla
 from .ayarlar import Ayarlar, ayarlari_oku
 from .gizlilik import gizli_ayikla
@@ -97,6 +105,7 @@ def uygulama_olustur(
     hata_isleyicileri_kur(uygulama)
     uygulama.add_middleware(IstekKorumasi)
     uygulama.add_middleware(islem_ayari.BayrakAktarimi, acik=ayar.islem_mutabakati)
+    uygulama.add_middleware(eksik_ekstre_ayari.BayrakAktarimi, acik=ayar.eksik_ekstre_taslagi)  # T-134
     uygulama.include_router(saglik.yonlendirici)
     uygulama.include_router(oturum.yonlendirici)
     uygulama.include_router(yonetim.yonlendirici)
@@ -107,18 +116,24 @@ def uygulama_olustur(
     uygulama.include_router(sirketler.yonlendirici)
     uygulama.include_router(mutabakat_api.yonlendirici)
     uygulama.include_router(onay_api.yonlendirici)
+    uygulama.include_router(teyit_api.yonlendirici)
+    uygulama.include_router(yeniden_acma_api.yonlendirici)
     uygulama.include_router(secim_api.yonlendirici)
     uygulama.include_router(okuma_api.yonlendirici)
     uygulama.include_router(toplama_api.yonlendirici)
+    uygulama.include_router(eksik_ekstre_api.yonlendirici)
     uygulama.include_router(liste_api.yonlendirici)
     uygulama.include_router(ay_api.yonlendirici)
     uygulama.include_router(islem_api.yonlendirici)
+    uygulama.include_router(ozet_api.yonlendirici)
     uygulama.include_router(pano.yonlendirici)
     uygulama.include_router(pano_donem.yonlendirici)
     uygulama.include_router(is_akisi_api.yonlendirici)
     uygulama.include_router(ayar_api.yonlendirici)
     uygulama.include_router(takvim_api.yonlendirici)
     uygulama.include_router(rapor_api.yonlendirici)
+    uygulama.include_router(rakam_yeri_api.yonlendirici)
+    uygulama.include_router(sabah_api.yonlendirici)
     if ayar.arayuz_klasoru:  # T-40 masaüstü paketi: kapı yok, ekranı sunucu sunar (yakalayıcı yol en sonda; kutuda boş)
         arayuzu_bagla(uygulama, ayar.arayuz_klasoru, ayar.marka_klasoru)
     return uygulama

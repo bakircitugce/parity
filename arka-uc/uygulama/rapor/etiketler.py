@@ -4,7 +4,7 @@ raporda Türkçe yazılıyordu. Uyarıların ayrıntısı da raporun dilinde (ac
 değer olarak kaydedilir, İngilizce rapor cümleyi değerlerden kurar; dilden bağımsız ayrıntı (dosya adı, IBAN) olduğu gibi yazılır.
 T-57: uyarı türü, dosya türü ve tarih bazı raporda da ekrandaki adlarıyla (gun.tr/en.ts `uyari`, `dosyaTuru`; yonetim.tr/en.ts
 tarih bazı) — önceden ham kod ("secimle_disarida", "tbase_raporu", "islem") İngilizce raporda da görünüyordu. Ekranla aynı kaldıkları
-testler/test_sozluk_esligi.py'de ölçülür (SONUC, EKIP, UYARI, DOSYA_TURU).
+testler/test_sozluk_esligi.py'de ölçülür (SONUC, EKIP, TEYIT_KAYNAGI, UYARI, DOSYA_TURU).
 """
 
 from __future__ import annotations
@@ -28,18 +28,22 @@ KADEME = {
     "en": {"hazirlayan": "Prepared by", "kontrol": "Reviewed by", "onaylayan": "Approved by"},
 }
 EKIP = {"tr": {"hazine": "Hazine", "muhasebe": "Muhasebe"}, "en": {"hazine": "Treasury", "muhasebe": "Accounting"}}
+# T-120: hazine ve muhasebe teyidinin nereden alındığı (mutabakat/teyit.py KAYNAKLAR); ekranın teyitKaynagi sözlüğüyle aynı (test_sozluk_esligi)
+TEYIT_KAYNAGI = {"tr": {"teams": "Teams", "eposta": "E-posta"}, "en": {"teams": "Teams", "eposta": "Email"}}
 TARIH_BAZI = {"tr": {"islem": "İşlem tarihi", "valor": "Valör tarihi"}, "en": {"islem": "Transaction date", "valor": "Value date"}}
 UYARI = {  # bilinmeyen tür raporda kodunun kendisiyle görünür (kanıt belgesinde sessizce "Uyarı"ya dönmesin)
     # T-42: birden_cok_islem_listesi — güne birden çok vadeli listesi (mutabakat/islem_adimi.py); ekranın adıyla aynı
     "tr": {"listede_olmayan_hesap": "Listede olmayan hesap", "okunamayan_dosya": "Okunamayan dosya",
            "rapor_satiri_okunamadi": "Raporun okunamayan satırı", "rapor_baska_gun": "Başka güne ait rapor",
            "secimle_disarida": "Seçimle dışarıda kalan belge", "baska_sirketin_hesabi": "Başka şirketin hesabı (dışarıda)",
-           "hesap_eslesmedi": "Hesaba bağlanamayan ekstre", "birden_cok_islem_listesi": "Birden çok vadeli listesi (karşılaştırılmadı)"},
+           "hesap_eslesmedi": "Hesaba bağlanamayan ekstre", "birden_cok_islem_listesi": "Birden çok vadeli listesi (karşılaştırılmadı)",
+           "hesap_okunamadi": "Belgede okunamayan hesap (öteki hesaplar okundu)"},  # T-122
     "en": {"listede_olmayan_hesap": "Account not in the list", "okunamayan_dosya": "Unreadable file",
            "rapor_satiri_okunamadi": "Unreadable report row", "rapor_baska_gun": "Report for another day",
            "secimle_disarida": "Statement left out by choice", "baska_sirketin_hesabi": "Another company's account (left out)",
            "hesap_eslesmedi": "Statement not matched to an account",
-           "birden_cok_islem_listesi": "More than one investment list (not compared)"},
+           "birden_cok_islem_listesi": "More than one investment list (not compared)",
+           "hesap_okunamadi": "Unreadable account in file (other accounts read)"},
 }
 DOSYA_TURU = {  # T-98: Investment dökümü güne yüklenir; T-42: adı ne olduğunu söyler (T-Base'in vadeli listesi; tür kodu "investment" kalır)
     "tr": {"tbase_raporu": "T-Base raporu", "ekstre": "Ekstre", "eposta": "E-posta", "investment": "T-Base vadeli listesi",
@@ -52,10 +56,13 @@ METIN = {
     "tr": {
         "baslik": "Günlük Banka Mutabakatı", "ozet": "Özet", "sonuclar": "Sonuçlar", "dosyalar": "Dosyalar", "tarih": "Tarih",
         "sirket": "Şirket", "durum": "Durum", "kapandi": "Kapandı (son onay verildi)", "bekliyor": "Onay bekliyor — sıradaki: {kademe}",
+        "teyit_bekleniyor": "Hazine ve muhasebe teyidi bekleniyor",
         "calisma": "Çalıştırma", "rapor": "T-Base raporu", "tolerans": "Tolerans", "tarih_bazi": "Tarih bazı", "kesim": "Kesim saati",
         "sayilar": "Sonuç sayıları", "sonuc": "Sonuç", "adet": "Hesap sayısı", "toplam": "Toplam", "onaylar": "Onaylar",
-        "kademe": "Kademe", "kisi": "Kişi", "zaman": "Zaman", "aciklama": "Açıklama", "oklar": "OK'ler", "ekip": "Ekip",
-        "bildiren": "Bildiren", "kaydeden": "Kaydeden", "uyarilar": "Uyarılar", "tur": "Tür", "ayrinti": "Ayrıntı",
+        "kademe": "Kademe", "kisi": "Kişi", "zaman": "Zaman", "aciklama": "Açıklama",
+        # T-120: eski "OK'ler" bölümü (Ekip · Kaydeden · Zaman · Bildiren) → teyit · kim · zaman · nereden (kişi B, saat C: Onaylar'la aynı)
+        "teyit_bolumu": "Hazine ve muhasebe teyidi", "teyit": "Teyit", "nereden": "Nereden", "iki_ekip": "Hazine ve muhasebe",
+        "kaydeden": "Kaydeden", "uyarilar": "Uyarılar", "tur": "Tür", "ayrinti": "Ayrıntı",
         "not": "Parity ile üretildi. Kaynak dosyaların özetleri Dosyalar sayfasında; bütün kanıtlar kanıt paketinde.",
         "hesap": "Hesap", "iban": "IBAN", "para_birimi": "Para birimi", "sap": "SAP kapanış", "tbase": "T-Base kapanış",
         "banka": "Banka kapanış", "f_bs": "Banka − SAP", "f_bt": "Banka − T-Base", "f_ts": "T-Base − SAP", "tutmayan": "Tutmayan",
@@ -74,10 +81,13 @@ METIN = {
     "en": {
         "baslik": "Daily Bank Reconciliation", "ozet": "Summary", "sonuclar": "Results", "dosyalar": "Files", "tarih": "Date",
         "sirket": "Company", "durum": "Status", "kapandi": "Closed (final approval given)", "bekliyor": "Awaiting approval — next: {kademe}",
+        "teyit_bekleniyor": "Awaiting treasury and accounting confirmation",
         "calisma": "Run", "rapor": "T-Base report", "tolerans": "Tolerance", "tarih_bazi": "Date basis", "kesim": "Cut-off time",
         "sayilar": "Result counts", "sonuc": "Result", "adet": "Accounts", "toplam": "Total", "onaylar": "Approvals",
-        "kademe": "Level", "kisi": "Person", "zaman": "Time", "aciklama": "Note", "oklar": "Team sign-offs", "ekip": "Team",
-        "bildiren": "Confirmed by", "kaydeden": "Recorded by", "uyarilar": "Warnings", "tur": "Type", "ayrinti": "Detail",
+        "kademe": "Level", "kisi": "Person", "zaman": "Time", "aciklama": "Note",
+        "teyit_bolumu": "Treasury and accounting confirmation", "teyit": "Confirmation", "nereden": "Received via",
+        "iki_ekip": "Treasury and accounting",
+        "kaydeden": "Recorded by", "uyarilar": "Warnings", "tur": "Type", "ayrinti": "Detail",
         "not": "Generated by Parity. Source file hashes are on the Files sheet; all evidence is in the evidence pack.",
         "hesap": "Account", "iban": "IBAN", "para_birimi": "Currency", "sap": "SAP closing", "tbase": "T-Base closing",
         "banka": "Bank closing", "f_bs": "Bank − SAP", "f_bt": "Bank − T-Base", "f_ts": "T-Base − SAP", "tutmayan": "Differing side",

@@ -10,7 +10,7 @@ yerde aynı kaldığını testler/test_sozluk_esligi.py, ekranın bu dosyayla ay
 motorda Türkçe cümle olarak yazılıyordu; İngilizce ekranın Uyarılar kutusunda ve İngilizce raporun Summary → Warnings bölümünde
 Türkçe parça kalıyordu. Okunamayan dosya da (aynı gün, ilk tur) bu kalıba geçti.
 
-- Okuma uyarılarında (okunamayan dosya, raporun okunamayan satırı) `{neden}`: Türkçede okuyucunun kendi cümlesi (kaydedilirken
+- Okuma uyarılarında (okunamayan dosya, raporun okunamayan satırı, belgede okunamayan hesap — T-122) `{neden}`: Türkçede okuyucunun kendi cümlesi (kaydedilirken
   verilir), başka dilde okuma hatası KODUNUN başlığı (OKUMA_HATASI; ekranın Oku adımındaki başlıklarla aynı) — okuyucunun cümlesi
   Türkçedir, çevrilmez. Bilinmeyen kod genel başlığa düşer (ham kod yazılmaz).
 - Türkçede kayıttaki cümle olduğu gibi yazılır (kanıt: o gün kaydedilen cümle). Kalıbı olmayan kayıt — dilden bağımsız uyarılar (IBAN,
@@ -60,6 +60,9 @@ KALIP = {
         "baska_sirketin_satirlari": "{dosya}: {sirket} şirketinin {sayi} satırı",
         "hesap_listede_yok": "{dosya}: {hesapNo} ({banka}, {paraBirimi}) listede yok",
         "hesap_birden_cok": "{dosya}: {hesapNo} ({banka}, {paraBirimi}) birden çok hesap: {adaylar}",
+        # T-122: çok hesaplı belgede okunamayan hesap (öteki hesaplar okundu); satırı bilinmiyorsa satırsız kalıp
+        "hesap_okunamadi": "{dosya}: {hesap} okunamadı (satır {satir}) — {neden}",
+        "hesap_okunamadi_satirsiz": "{dosya}: {hesap} okunamadı — {neden}",
     },
     "en": {
         "okunamayan_dosya": "{dosya} — {neden}",
@@ -67,6 +70,8 @@ KALIP = {
         "baska_sirketin_satirlari": "{dosya}: {sayi} row(s) of company {sirket}",
         "hesap_listede_yok": "{dosya}: {hesapNo} ({banka}, {paraBirimi}) is not in the account list",
         "hesap_birden_cok": "{dosya}: {hesapNo} ({banka}, {paraBirimi}) matches more than one account: {adaylar}",
+        "hesap_okunamadi": "{dosya}: {hesap} could not be read (row {satir}) — {neden}",
+        "hesap_okunamadi_satirsiz": "{dosya}: {hesap} could not be read — {neden}",
     },
 }
 

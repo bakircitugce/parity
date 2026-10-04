@@ -3,13 +3,16 @@ Günün raporunun Özet sayfası (T-57) — dosya açılınca ilk görünen sayf
 
 Düzen: başlık bloğu (başlık; gri alt başlık "Şirket · Tarih"; sağ üstte kurum logosu; altında ana renk çizgi) → Gün bilgileri
 (durum rozeti, çalıştırma no ve çalıştıran, çalıştırma zamanı, ayarlar) → Sonuç sayıları (pano raporuyla ortak parça, ozet_ortak.py)
-→ Onaylar (Kademe · Kişi · Zaman · Açıklama) → OK'ler (Ekip · Kaydeden · Zaman · Bildiren) → Uyarılar (Tür · Ayrıntı) → not.
+→ Onaylar (Kademe · Kişi · Zaman · Açıklama) → Hazine ve muhasebe teyidi (Teyit · Kaydeden · Zaman · Nereden) → Uyarılar (Tür ·
+Ayrıntı) → not. T-120: eski "OK'ler" bölümü (Ekip · Kaydeden · Zaman · Bildiren) teyit oldu; tek tıkla verilen teyit tek satırdır
+("Hazine ve muhasebe"), eski uçtan ekip ekip gelen farklı kayıtlar ekip başına satır (_teyit_satirlari). Teyit yokken ve sıra ilk
+onaydayken Durum "teyit bekleniyor" der (ekrandaki gün rozetiyle aynı kural; teyitsiz gün kapanmaz — onaylar.py).
 🔴 T-57 denetimi (29.09): bölümler farklı genişlikteydi (sağ kenar düzensiz), OK'lerde kişi C'de ve saat D'deydi (Onaylar'da B ve C),
-uyarı ayrıntısı dar B'de iki satıra sarılırken sağ yarı boş duruyordu. Şimdi bütün bölüm çizgileri A–D, OK'ler Onaylar'la aynı sırada
+uyarı ayrıntısı dar B'de iki satıra sarılırken sağ yarı boş duruyordu. Şimdi bütün bölüm çizgileri A–D, teyit Onaylar'la aynı sırada
 (kişi B, saat C), uyarı ayrıntısı B–D birleşik. Kâğıt: dikey A4'e ~%86 ölçekle sığar (önce %72'ydi, gövde 7,2 pt).
 
 Makinece okunan düzen korunur (test_rapor, kabul/belge_denetimi.py): etiket A sütununda, değeri aynı satırın B sütununda; her
-etiket bir kez geçer ("Toplam", sonuç adları, "Durum", kademe adları). Boş bölüm (onay / OK / uyarı yok) yalnız başlık + gri "—".
+etiket bir kez geçer ("Toplam", sonuç adları, "Durum", kademe adları). Boş bölüm (onay / teyit / uyarı yok) yalnız başlık + gri "—".
 Saatler Türkiye saati ve gerçek tarih-saat hücresi (stil.yerel_saat); kişiler kullanıcı adıyla (veri.py: kanıt sonradan değişmesin);
 tarih bazı ve uyarı türü raporun dilinde; uyarının ayrıntısı da (T-96, aciklama_uyari.uyari_ayrintisi: kalıplı uyarı değerlerinden).
 """
@@ -17,20 +20,23 @@ tarih bazı ve uyarı türü raporun dilinde; uyarının ayrıntısı da (T-96, 
 from __future__ import annotations
 
 from collections import Counter
+from collections.abc import Mapping
 from datetime import datetime
 
 from openpyxl.styles import Alignment
 from openpyxl.utils import get_column_letter
 
 from ..aciklama_uyari import uyari_ayrintisi
-from .etiketler import EKIP, KADEME, METIN, TARIH_BAZI, UYARI
+from ..mutabakat.gun_durumu import EKIPLER
+from ..mutabakat.teyit import teyit_var_mi
+from .etiketler import EKIP, KADEME, METIN, TARIH_BAZI, TEYIT_KAYNAGI, UYARI
 from .ozet_ortak import bosluk, sonuc_sayilari
 from .sayfa import logo_ekle, piksel
 from .stil import (SAAT_BICIMI, SOL, TARIH_BICIMI, TUTAR_BICIMI, RaporStili, baslik_bandi, bolum_basligi, genislikler, rozet,
                    satir_bicimle, satir_sayisi, tutar_degeri, yerel_saat)
 from .veri import RaporVerisi
 
-GENISLIK = (28, 34, 18, 40)  # A etiket / kademe / ekip / tür · B değer / kişi · C zaman · D açıklama / bildiren (B–D uyarı ayrıntısı)
+GENISLIK = (28, 34, 18, 40)  # A etiket / kademe / teyit / tür · B değer / kişi · C zaman · D açıklama / nereden (B–D uyarı ayrıntısı)
 _SUTUN = len(GENISLIK)
 # Birleşik hücrede Excel satır yüksekliğini kendisi ayarlamaz; yükseklik yazının uzunluğundan tahmin edilir (stil.satir_sayisi);
 # satır başına 14,5 pt (Excel 10 punto satırı 13,8–15 pt çiziyor), girinti payı 12 px.
@@ -89,6 +95,33 @@ def _tablo(ws, satir: int, baslik: str, sutunlar: list[str], satirlar: list[list
     return satir + 1
 
 
+def _teyit_satirlari(oklar: Mapping[str, Mapping[str, object]], dil: str) -> list[list[object]]:
+    """Teyit bölümünün satırları (T-120): Teyit · Kaydeden · Zaman · Nereden. Tek tıkla verilen teyit iki ekibe AYNI kaydı yazar
+    (mutabakat/teyit.py) → tek satır "Hazine ve muhasebe"; eski uçtan ekip ekip gelen kayıtlar farklıysa ekip başına satır.
+    Nereden: kaynak kodu (teams | eposta) raporun dilinde; eski uçtaki serbest yazı olduğu gibi (kişinin girdiği veri, çevrilmez)."""
+    def satir(ad: str, ok: Mapping[str, object]) -> list[object]:
+        bildiren = str(ok["bildiren"])
+        return [ad, ok["kaydeden"], yerel_saat(ok["kaydedildi"]), TEYIT_KAYNAGI[dil].get(bildiren, bildiren)]
+
+    kayitlar = [(ekip, oklar[ekip]) for ekip in EKIPLER if ekip in oklar]
+    ayni = {(str(ok["bildiren"]), str(ok["kaydeden"]), str(ok["kaydedildi"])) for _, ok in kayitlar}
+    if len(kayitlar) == len(EKIPLER) and len(ayni) == 1:
+        return [satir(METIN[dil]["iki_ekip"], kayitlar[0][1])]
+    return [satir(EKIP[dil][ekip], ok) for ekip, ok in kayitlar]
+
+
+def _durum(veri: RaporVerisi, dil: str) -> tuple[str, str]:
+    """Gün bilgilerindeki Durum ve rozet kodu: kapandı · teyit bekleniyor (teyit yok ve sıra zincirin ilk onayında — ekrandaki gün
+    rozetiyle aynı kural, gun/durum.ts) · onay bekliyor (sıradaki kademeyle)."""
+    m, onay = METIN[dil], veri.onay
+    if veri.kapali:
+        return m["kapandi"], "kapandi"
+    kademeler = onay.get("kademeler") or [onay["siradaki"]]  # type: ignore[union-attr]
+    if not teyit_var_mi(veri.oklar) and onay["siradaki"] == kademeler[0]:  # type: ignore[index]
+        return m["teyit_bekleniyor"], "teyit_bekleniyor"
+    return m["bekliyor"].format(kademe=KADEME[dil].get(str(onay["siradaki"]), "")), "onay_bekliyor"
+
+
 def ozet_sayfasi(ws, veri: RaporVerisi, dil: str, stil: RaporStili, logo: bytes | None) -> None:  # type: ignore[no-untyped-def]
     m, calisma = METIN[dil], veri.calisma
     ayar: dict[str, object] = calisma["ayarlar"]  # type: ignore[assignment]
@@ -103,8 +136,7 @@ def ozet_sayfasi(ws, veri: RaporVerisi, dil: str, stil: RaporStili, logo: bytes 
     satir = bosluk(ws, 3, 12)
 
     bolum_basligi(ws, satir, m["bilgiler"], _SUTUN, stil)
-    siradaki = KADEME[dil].get(str(veri.onay["siradaki"]), "")
-    durum = (m["kapandi"], "kapandi") if veri.kapali else (m["bekliyor"].format(kademe=siradaki), "onay_bekliyor")
+    durum = _durum(veri, dil)
     tolerans, tarih_bazi = ayar.get("tolerans"), str(ayar.get("tarih_bazi", ""))
     kalemler: list[tuple[str, object, str | None, str | None]] = [
         (m["tarih"], datetime(veri.tarih.year, veri.tarih.month, veri.tarih.day), TARIH_BICIMI, None)]
@@ -128,8 +160,8 @@ def ozet_sayfasi(ws, veri: RaporVerisi, dil: str, stil: RaporStili, logo: bytes 
     onaylar = [[KADEME[dil][str(v["kademe"])], v["kullaniciAdi"], yerel_saat(v["onaylandi"]), v["aciklama"]]
                for v in veri.onay["verilen"]]  # type: ignore[union-attr]
     satir = _tablo(ws, satir, m["onaylar"], [m["kademe"], m["kisi"], m["zaman"], m["aciklama"]], onaylar, "mmsw", stil, m["yok"])
-    oklar = [[EKIP[dil][ekip], ok["kaydeden"], yerel_saat(ok["kaydedildi"]), ok["bildiren"]] for ekip, ok in sorted(veri.oklar.items())]
-    satir = _tablo(ws, satir, m["oklar"], [m["ekip"], m["kaydeden"], m["zaman"], m["bildiren"]], oklar, "mmsw", stil, m["yok"])
+    satir = _tablo(ws, satir, m["teyit_bolumu"], [m["teyit"], m["kaydeden"], m["zaman"], m["nereden"]], _teyit_satirlari(veri.oklar, dil),
+                   "mmsw", stil, m["yok"])
     uyarilar = [[UYARI[dil].get(str(u["tur"]), str(u["tur"])), uyari_ayrintisi(u, dil)] for u in calisma["uyarilar"]]  # type: ignore[union-attr]
     satir = _tablo(ws, satir, m["uyarilar"], [m["tur"], m["ayrinti"]], uyarilar, "ww", stil, m["yok"], birlesik=True)
     satir = bosluk(ws, satir, 14)

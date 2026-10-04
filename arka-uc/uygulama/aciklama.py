@@ -30,6 +30,8 @@ SABLONLAR: dict[str, dict[str, str]] = {
         "hareketler_tutmadi": "açılış + hareketler = {hesaplanan}, ama belgedeki kapanış {kapanis}",
         "sureklilik_ilk_gun": "önceki günün ekstresi yok (ilk gün)",
         "sureklilik_onceki_belirsiz": "önceki günün ({onceki_tarih}) kapanışı belirsiz: o gün için farklı kapanışlı birden çok ekstre var, biri seçilmeli",
+        # zincir kesik (04.10.2026): önceki ekstre bir önceki iş gününün değil; "çok eski" artık üretilmez, eski kayıtlar için durur
+        "sureklilik_zincir_kesik": "zincir kesik: {ilk_eksik_gun} ekstresi yok; önceki ekstre {onceki_tarih} tarihli (arada {eksik_gun_sayisi} iş günü ekstresiz)",
         "sureklilik_cok_eski": "önceki ekstre çok eski ({onceki_tarih}); arada belgesiz iş günü var, eksik belge olabilir",
         "sureklilik_para_birimi": "önceki ekstre ({onceki_tarih}) başka para biriminde ({onceki_para_birimi}); bugünkü {para_birimi}",
         "sureklilik_acilis_yok": "belgede açılış bakiyesi yok",
@@ -52,6 +54,22 @@ SABLONLAR: dict[str, dict[str, str]] = {
         "dogrulanamadi": "tutarlar aynı ama ekstre doğrulanamadı: {denetimler}",
         "ok": "üç kapanış aynı; ekstre doğrulandı",
         "ok_ilk_gun": "üç kapanış aynı; ekstre kendi içinde tuttu; önceki ekstre sistemde olmadığından süreklilik denetlenemedi (ilk gün)",
+        # T-119: zincir doğrulanamadıysa sonuç yine OK; neden tam cümle, "not_*" ekranda OK rozetinin altındaki kısa not
+        "ok_dogrulanamadi": "üç kapanış aynı; ekstre zinciri doğrulanamadı: {denetimler}",
+        "not_dogrulanamadi": "ekstre zinciri doğrulanamadı: {denetimler}",
+        "not_ilk_gun": "ilk gün: önceki ekstre sistemde yok, süreklilik denetlenemedi",
+        # zincir kesik (04.10.2026): {denetimler} tek denetimdir, cümlesi "sureklilik_zincir_kesik" ("zincir kesik: …")
+        "ok_zincir_kesik": "üç kapanış aynı; ekstre kendi içinde tuttu; {denetimler}",
+        "not_zincir_kesik": "{denetimler}",
+        # T-118 hareketsiz gün kuralı: bankanın bakiyesi ekstreden değil (her sonuç cümlesinin sonuna eklenir)
+        "bakiye_kaynagi_onceki_gun": "banka bakiyesi ekstreden değil: belge hareketsiz ve bakiyesiz, {tarih} gününün kapanışı alındı (hareketsiz gün kuralı)",
+        "bakiye_kaynagi_sifir": "banka bakiyesi ekstreden değil: belge hareketsiz ve bakiyesiz, önceki ekstre olmadığından 0 alındı (hareketsiz gün kuralı)",
+        "hareketsiz_bakiye_cozulmedi": "belge hareketsiz ve bakiyesiz; bakiye önceki günden alınamadı (hesap bağlanamadı, önceki gün belirsiz ya da para birimi farklı)",
+        # T-126 farkın izi (mutabakat/fark_izi.py): FARK satırında bankanın hareketlerinden farkı açıklayan hareket; "izler" hareket grupları
+        # (tek: adaylar; cift: ikililer), "islenmemis" tutmayan tarafa göre cümle (_ISLENMEMIS). Bulunamayınca açıkça "yok" (uydurma yok)
+        "fark_izi_tek": "fark büyük ihtimalle şu hareketten: {izler} — {islenmemis}",
+        "fark_izi_cift": "fark büyük ihtimalle şu iki hareketin toplamından: {izler} — {islenmemis}",
+        "fark_izi_yok": "farkı açıklayan tek hareket yok ({sayi} hareket tarandı; iki hareketin toplamı da tutmadı)",
         # kaynak gösterimi
         "hucre": "satır {satir}, sütun {sutun}",
     },
@@ -62,6 +80,7 @@ SABLONLAR: dict[str, dict[str, str]] = {
         "hareketler_tutmadi": "opening + transactions = {hesaplanan}, but the document's closing is {kapanis}",
         "sureklilik_ilk_gun": "no statement for the previous day (first day)",
         "sureklilik_onceki_belirsiz": "the previous day's ({onceki_tarih}) closing is ambiguous: that day has more than one statement with different closings, one must be chosen",
+        "sureklilik_zincir_kesik": "chain broken: no statement for {ilk_eksik_gun}; the previous statement is dated {onceki_tarih} (business days without a statement in between: {eksik_gun_sayisi})",
         "sureklilik_cok_eski": "the previous statement is too old ({onceki_tarih}); a business day in between has no statement, one may be missing",
         "sureklilik_para_birimi": "the previous statement ({onceki_tarih}) is in another currency ({onceki_para_birimi}); today's is {para_birimi}",
         "sureklilik_acilis_yok": "no opening balance in the document",
@@ -83,9 +102,32 @@ SABLONLAR: dict[str, dict[str, str]] = {
         "dogrulanamadi": "amounts agree but the statement could not be verified: {denetimler}",
         "ok": "all three closings agree; statement verified",
         "ok_ilk_gun": "all three closings agree; the statement is consistent in itself; continuity could not be checked because there is no earlier statement in the system (first day)",
+        "ok_dogrulanamadi": "all three closings agree; the statement chain could not be verified: {denetimler}",
+        "not_dogrulanamadi": "statement chain not verified: {denetimler}",
+        "not_ilk_gun": "first day: no earlier statement in the system, continuity not checked",
+        "ok_zincir_kesik": "all three closings agree; the statement is consistent in itself; {denetimler}",
+        "not_zincir_kesik": "{denetimler}",
+        "bakiye_kaynagi_onceki_gun": "bank balance not from the statement: the document has no movement and no balance, the closing of {tarih} was taken (no-movement day rule)",
+        "bakiye_kaynagi_sifir": "bank balance not from the statement: the document has no movement and no balance, no earlier statement exists, 0 was taken (no-movement day rule)",
+        "hareketsiz_bakiye_cozulmedi": "the document has no movement and no balance; the balance could not be taken from the previous day (account not matched, previous day ambiguous or different currency)",
+        "fark_izi_tek": "the difference most likely comes from this transaction: {izler} — {islenmemis}",
+        "fark_izi_cift": "the difference most likely comes from these two transactions together: {izler} — {islenmemis}",
+        "fark_izi_yok": "no single transaction explains the difference ({sayi} transactions checked; no pair adds up either)",
         "hucre": "row {satir}, column {sutun}",
     },
 }
+
+# T-126: tutmayan tarafa göre "işlenmemiş olabilir" cümlesi — ekranın sözlüğüyle (gun.tr/en.ts gun.sonuc.farkinIzi.islenmemis) aynı;
+# eşitliği testler/test_fark_izi.py ölçer. "hepsi"de ayrılan taraf yoktur: hareket yalnız ipucu.
+_ISLENMEMIS = {
+    "tr": {"banka": "SAP ve T-Base'e işlenmemiş olabilir", "tbase": "T-Base'e işlenmemiş olabilir", "sap": "SAP'a işlenmemiş olabilir",
+           "hepsi": "üç taraf da farklı; hareket yalnız ipucu"},
+    "en": {"banka": "may not be posted in SAP and T-Base", "tbase": "may not be posted in T-Base", "sap": "may not be posted in SAP",
+           "hepsi": "all three sides differ; the transaction is only a hint"},
+}
+_ADAY = {"tr": "aday", "en": "candidates"}
+_IZ_SINIRI = 3  # cümlede en çok üç grup yazılır; adedi parantezde ("… (5 aday)"); tam liste yapısal alanda (sorgular.farkin_izi)
+_IZ_ACIKLAMA_SINIRI = 60  # bankanın açıklaması cümlede bu kadar karakterden sonra kesilir (…); tam metin yapısal alanda
 
 _VE = {"tr": " ve ", "en": " and "}
 _TARAF = {"tr": {"borc": "borç", "alacak": "alacak"}, "en": {"borc": "debit", "alacak": "credit"}}
@@ -107,10 +149,31 @@ def _tarih(deger: object, dil: str) -> str:
     return f"{gun:%d.%m.%Y}" if dil == "tr" else gun.isoformat()
 
 
+def _iz_hareketi(hareket: Mapping[str, object], dil: str) -> str:
+    """Bir hareketin cümledeki yazımı: "24.09.2026 · -500,00 · EFT masrafı" (tarihsizse tarih yok; açıklama boşsa yok, uzunsa kesilir)."""
+    parcalar = [_tarih(hareket["tarih"], dil)] if hareket.get("tarih") else []
+    parcalar.append(_tutar(hareket["tutar"], dil))
+    aciklama = " ".join(str(hareket.get("aciklama") or "").split())
+    if aciklama:
+        parcalar.append(aciklama if len(aciklama) <= _IZ_ACIKLAMA_SINIRI else aciklama[: _IZ_ACIKLAMA_SINIRI - 1].rstrip() + "…")
+    return " · ".join(parcalar)
+
+
+def _izler(gruplar: object, dil: str) -> str:
+    """Hareket grupları: tek adaylar "; " ile, ikilinin iki hareketi " + " ile; en çok _IZ_SINIRI grup, birden çoksa adet parantezde."""
+    liste = list(gruplar)  # type: ignore[call-overload]
+    yazi = "; ".join(" + ".join(_iz_hareketi(h, dil) for h in grup) for grup in liste[:_IZ_SINIRI])
+    return yazi if len(liste) <= 1 else f"{yazi} ({len(liste)} {_ADAY[dil]})"
+
+
 def _bicimle(ad: str, deger: object, dil: str) -> str:
     if ad in _TUTARLAR:
         return _tutar(deger, dil)
-    if ad == "onceki_tarih":
+    if ad == "izler":  # T-126
+        return _izler(deger, dil)
+    if ad == "islenmemis":
+        return _ISLENMEMIS[dil][str(deger)]
+    if ad in ("onceki_tarih", "tarih", "ilk_eksik_gun"):
         return _tarih(deger, dil)
     if ad == "tarihler":
         return ", ".join(_tarih(t, dil) for t in deger)  # type: ignore[attr-defined]
@@ -121,7 +184,9 @@ def _bicimle(ad: str, deger: object, dil: str) -> str:
     if ad == "taraf":
         return _TARAF[dil][str(deger)]
     if ad == "denetimler":
-        return "; ".join(metin(d, dil) for d in deger)  # type: ignore[attr-defined]
+        # Aynı cümleyi veren iki denetim bir kez yazılır (sıra korunur): 🔴 03.10 kabul denemesi — açılışsız belgede hareket ve süreklilik
+        # denetimleri ikisi de "belgede açılış bakiyesi yok" diyordu; OK rozetinin altındaki not cümleyi iki kez yazıyordu.
+        return "; ".join(dict.fromkeys(metin(d, dil) for d in deger))  # type: ignore[attr-defined]
     if ad == "tutmayanlar":
         return "; ".join(yaz("banka_toplami_satiri", t, dil) for t in deger)  # type: ignore[attr-defined]
     return str(deger)
@@ -134,5 +199,8 @@ def yaz(kod: str, degerler: Mapping[str, object], dil: str = "tr") -> str:
 
 
 def metin(ayrinti: Mapping[str, object], dil: str = "tr") -> str:
-    """{"kod": ..., "degerler": {...}} biçimindeki açıklamanın cümlesi."""
-    return yaz(str(ayrinti["kod"]), ayrinti.get("degerler") or {}, dil)  # type: ignore[arg-type]
+    """{"kod": ..., "degerler": {...}[, "ek": {"kod", "degerler"}]} biçimindeki açıklamanın cümlesi; `ek` (T-118: bankanın bakiyesi kuraldan)
+    ayraçla sona eklenir — iki dilde de kaybolmaz."""
+    cumle = yaz(str(ayrinti["kod"]), ayrinti.get("degerler") or {}, dil)  # type: ignore[arg-type]
+    ek = ayrinti.get("ek")
+    return f"{cumle} · {metin(ek, dil)}" if isinstance(ek, Mapping) else cumle

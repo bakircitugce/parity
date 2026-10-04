@@ -3,5 +3,10 @@
   "sirket_kodu": "1033",
   "sirket_adi": "PMPS",
   "onay_kademesi": "tek",
-  "islem_mutabakati": true
+  "islem_mutabakati": true,
+  "toplu_yukleme": true,
+  "kaynak_gosterimi": true,
+  "tekrar_eden_fark": true,
+  "eksik_ekstre_taslagi": true,
+  "temiz_baslangic": "2026-10-04"
 }

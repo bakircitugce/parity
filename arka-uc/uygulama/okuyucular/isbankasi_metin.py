@@ -22,7 +22,7 @@ import re
 from datetime import date
 
 from .. import iban, para
-from .ekstre import Ekstre, Hareket, Kaynak, bakiye_zincirini_denetle, donem_gunu
+from .ekstre import Ekstre, Hareket, Kaynak, bakiye_zincirini_denetle, donem_cozumu
 from .pdf_metin import duz_yazi
 from .tablo import OkumaHatasi, bos_mu, metin
 
@@ -76,9 +76,7 @@ class IsBankasiMetin:
             raise OkumaHatasi("tarih", "'gg/aa/yyyy - gg/aa/yyyy TARİHLERİ ARASI CARİ HESAP ÖZETİ' satırı bulunamadı")
         bas = date(int(baslik[1].group(3)), int(baslik[1].group(2)), int(baslik[1].group(1)))
         son = date(int(baslik[1].group(6)), int(baslik[1].group(5)), int(baslik[1].group(4)))
-        tarih = donem_gunu(bas, son)
-        if tarih is None:
-            raise OkumaHatasi("tarih", f"dönem birden çok günü kapsıyor ({bas.isoformat()} - {son.isoformat()}); ekstrenin hangi güne ait olduğu tahmin edilmez")
+        tarih, donem_basi = donem_cozumu(bas, son)  # ay boyu dönem: dönemin son günü (T-115)
         iban_yeri = next(((i, e) for i, m in enumerate(metinler) if (e := _IBAN.search(m))), None)
         if iban_yeri is None:
             raise OkumaHatasi("deger", "'IBAN:' bulunamadı")
@@ -107,6 +105,7 @@ class IsBankasiMetin:
         return [Ekstre(
             okuyucu=f"{AD}/{SURUM}", banka=BANKA, iban=hesap, tarih=tarih, para_birimi=para_birimi, acilis=acilis, kapanis=kapanis,  # type: ignore[arg-type]
             hareketler=tuple(hareketler), banka_borc_toplami=None, banka_alacak_toplami=None, kaynaklar=kaynaklar, banka_kodu="ISBANKASI",
+            donem_basi=donem_basi,
         )]
 
     @staticmethod

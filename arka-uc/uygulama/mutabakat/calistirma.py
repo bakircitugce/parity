@@ -4,7 +4,10 @@ Günün mutabakatını çalıştırma (T-15) — günün dosyaları → okuma �
 - Hepsi TEK veritabanı işleminde: okunanlar saklanır, günün önceki çalıştırması geçersiz olur, sonuçlar ve denetim kaydı
   yazılır. Çağıran işlemi kaydeder; hata olursa hiçbir iz kalmaz.
 - Rapor yoksa, aynı güne iki rapor varsa ya da beklenen hesap listesi boşsa açık hata (KapsamHatasi); gün başlamaz.
-- Hazine ve Muhasebe OK'si olmadan gün başlamaz (`ok_eksik`); son onayla kapanmış gün yeniden çalıştırılmaz (`gun_kapali`).
+- Karşılaştırma hazine ve muhasebe teyidini BEKLEMEZ (T-120, ürün sahibi 03.10: OK "o taraftan bilgi aldım" teyididir, yalnız günü
+  kapatmadan önce şart — onaylar.py, teyit.py); yeniden hesaplama da beklemez. 🔴 Eskiden iki OK olmadan gün başlamıyordu
+  (`ok_eksik`): Tuğçe OK'yi önceki günün işi bittikten sonra Teams'ten / e-postayla alıyor, karşılaştırma boşuna bekliyordu.
+  Son onayla kapanmış gün yeniden çalıştırılmaz (`gun_kapali`).
 - `yeniden_hesapla`: ayar ya da hesap listesi değişince kapanmamış günler (bütün şirketlerin) kendiliğinden yeniden hesaplanır;
   hesaplanamayan günün sonucu geçersiz bırakılır (eski ayarla çıkmış sonuç geçerli görünmesin).
 - `sonraki_gunleri_yenile`: bir günün dosyası, belge seçimi değişince ya da gün yeniden çalıştırılınca, o belgelerin en eski
@@ -34,7 +37,7 @@ from .. import denetim, ilerleme, islem_ayari
 from ..kullanicilar import Kullanici
 from . import saklama
 from .gun import Gun
-from .gun_durumu import EKIPLER, calismayi_bozar, gecerli_oklar, gun_kapali_mi, gunu_kilitle
+from .gun_durumu import calismayi_bozar, gun_kapali_mi, gunu_kilitle
 from .islem_adimi import vadeli_adimi
 from .islem_saklama import sakla as islemleri_sakla
 from .kapsam import KapsamHatasi, Uyari, baska_sirketin_satirlari_uyarisi, eslesmeyen_uyarisi, kapsam_kur
@@ -56,9 +59,6 @@ def _calistir(bag: psycopg.Connection, gun: Gun, kullanici: Kullanici, adres: st
     gunu_kilitle(bag, gun)  # T-28: kapanış denetimi ile yeni sonuç arasına son onay giremesin
     if gun_kapali_mi(bag, gun):
         raise KapsamHatasi("gun_kapali", f"{gun.sirket_kodu} {gun.tarih:%d.%m.%Y} son onayla kapandı; yeniden çalıştırılamaz")
-    eksik = [e for e in EKIPLER if e not in gecerli_oklar(bag, gun)]
-    if eksik:
-        raise KapsamHatasi("ok_eksik", "OK bekleniyor: " + ", ".join({"hazine": "Hazine", "muhasebe": "Muhasebe"}[e] for e in eksik))
     hesaplar = saklama.beklenen_hesaplar(bag, gun.sirket_id)
     if not hesaplar:
         raise KapsamHatasi("hesap_listesi_bos", f"{gun.sirket_kodu} için beklenen hesap listesi boş; önce hesaplar eklenmeli")
@@ -85,7 +85,7 @@ def _calistir(bag: psycopg.Connection, gun: Gun, kullanici: Kullanici, adres: st
             okunan = replace(okunan, satirlar=tuple(s for s in okunan.satirlar if s.iban not in baskasinin))
         suzulmus_raporlar.append((ad, okunan))
     kapsam = kapsam_kur(tarih, hesaplar, suzulmus_raporlar, [b for _, _, b in belgeler if b not in disarida and b not in baska_belgeler],
-                        okuma.okunamayanlar())
+                        okuma.okunamayanlar(), okuma.kismi_hatalar())  # T-122: çok hesaplı belgenin okunamayan hesapları uyarı olur
     kapsam = replace(kapsam, uyarilar=kapsam.uyarilar + tuple(uyarilar))
     tolerans, tarih_bazi, kesim_saati, onay_kademesi = bag.execute("SELECT tolerans, tarih_bazi, kesim_saati, onay_kademesi FROM ayarlar").fetchone()
     ilerleme.adim(gun, "karsilastiriliyor", hesap=len(hesaplar))
@@ -135,7 +135,7 @@ def sonraki_gunleri_yenile(bag: psycopg.Connection, gun: Gun, neden: str, kullan
 
 
 def gunu_yenile(bag: psycopg.Connection, gun: Gun, neden: str, kullanici: Kullanici, adres: str = "") -> bool:
-    """Günü yeniden hesaplar; hesaplanamazsa (OK eksik, rapor yok…) eski sonucu geçersiz bırakır. Hesaplandıysa True.
+    """Günü yeniden hesaplar; hesaplanamazsa (rapor yok, hesap listesi boş…) eski sonucu geçersiz bırakır. Hesaplandıysa True.
 
     🔴 T-28: gün, listeye alındıktan sonra (başka bir işlemde son onayla) kapanmış olabilir. Kilit alınıp yeniden bakılır:
     kapandıysa dokunulmaz — yoksa "hesaplanamadı" diye kapanmış günün sonucu geçersiz kılınırdı.

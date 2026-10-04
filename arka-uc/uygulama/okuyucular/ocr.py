@@ -9,6 +9,9 @@ insana düşer (dogrulama). Kaynak: satır = sayfadaki OCR satırı, sütun = sa
 Araç: `TESSERACT_KOMUTU` (yoksa PATH'teki `tesseract`, Windows'ta Program Files); dil dosyaları `TESSDATA_PREFIX` (yoksa geliştirici
 klasörü arka-uc/.tessdata, yoksa sistemdeki). Kutu imajı Tesseract'ı apt ile taşır. Araç yoksa okuma "okuyucu_yok" der (sessiz değil).
 Sonuçlar içerik özetine göre süreç içinde önbelleklenir (aynı belge her okumada yeniden OCR edilmez).
+
+Yön (T-117, ocr_yon.py): gerçek VakıfBank taramaları 180° ters geliyor; düz okumanın sözcük güveni düşükse yön Tesseract OSD ile bulunur,
+görüntü döndürülür, sayfa yeniden okunur; okuyucular döndürülmüş görüntüyü alır (hücre yeniden okumaları aynı koordinatlarda).
 """
 
 from __future__ import annotations
@@ -25,6 +28,8 @@ from functools import lru_cache
 from pathlib import Path
 
 from .. import para
+from . import ocr_yon
+from .pdf_metin import duz_yazi
 from .tablo import OkumaHatasi
 
 DPI = 300
@@ -128,12 +133,19 @@ def _satirlar(resim, sayfa_no: int) -> list[OcrSatir]:  # type: ignore[no-untype
     return [OcrSatir(sayfa_no, no, tuple(sorted(s, key=lambda w: w.sol))) for no, s in enumerate(sirali, start=1)]
 
 
+def _osd(resim) -> str:  # type: ignore[no-untyped-def]
+    """Tesseract yön tespiti (OSD, psm 0) çıktısı; yalnız şüpheli sayfada çağrılır (ocr_yon.yonu_duzelt)."""
+    return _tesseract(_png(resim), ["--psm", "0"])
+
+
 @lru_cache(maxsize=64)
 def _ocr(ozet: str, icerik: bytes) -> tuple[tuple, tuple[OcrSatir, ...]]:  # type: ignore[type-arg]
-    goruntuler = sayfa_goruntuleri(icerik)
+    goruntuler: list = []  # type: ignore[type-arg]  # yönü düzeltilmiş sayfalar: okuyucu hücreyi bu görüntüden yeniden okur
     satirlar: list[OcrSatir] = []
-    for sayfa_no, resim in enumerate(goruntuler, start=1):
-        satirlar += _satirlar(resim, sayfa_no)
+    for sayfa_no, resim in enumerate(sayfa_goruntuleri(icerik), start=1):
+        resim, sayfa_satirlari = ocr_yon.yonu_duzelt(resim, _satirlar(resim, sayfa_no), sayfa_no, _satirlar, _osd)  # T-117: ters tarama
+        goruntuler.append(resim)
+        satirlar += sayfa_satirlari
     return tuple(goruntuler), tuple(satirlar)
 
 
@@ -177,6 +189,26 @@ def tutari_bakiyeden_duzelt(hareketler: list, acilis) -> list:  # type: ignore[n
     return sonuc
 
 
+def bakiyeyi_turet(hareketler: list, acilis) -> list:  # type: ignore[no-untyped-def]
+    """Görüntüden okunamayan bakiye (None) önceki bakiye + tutardan türetilir — yalnız bir SONRAKİ satır bu türetilen bakiyeden
+    zincirleniyorsa (tanık): tutar da yanlış okunmuşsa tanık tutmaz, türetme yapılmaz. Son satırda tanık yoktur → OKUNAMADI (kapanış
+    tahmin edilmez). 🔴 Gerçek Akbank 11.05 (T-117): bakiye hücresinde '/' ('##,###,##/#.##'), iki okuma da tutmadı, 7 hesap düşüyordu.
+    Not açıklamada görünür; sessiz düzeltme yok."""
+    sonuc = list(hareketler)
+    onceki = acilis
+    for i, h in enumerate(sonuc):
+        if h.bakiye is None:
+            if onceki is None:
+                raise OkumaHatasi("tutar", f"satır {h.kaynak.satir}: bakiye okunamadı, önceki bakiye de bilinmiyor")
+            turetilen = onceki + h.tutar
+            sonraki = sonuc[i + 1] if i + 1 < len(sonuc) else None
+            if sonraki is None or sonraki.bakiye is None or turetilen + sonraki.tutar != sonraki.bakiye:
+                raise OkumaHatasi("tutar", f"sayfa {h.kaynak.sutun} satır {h.kaynak.satir}: bakiye hücresi okunamadı ve tanık satır yok (son satır ya da sonraki satır zincirlenmiyor)")
+            sonuc[i] = replace(h, bakiye=turetilen, aciklama=f"{h.aciklama} [görüntü okuma: bakiye hücresi okunamadı, önceki bakiye + tutardan türetildi; sonraki satır doğruladı]".strip())
+        onceki = sonuc[i].bakiye
+    return sonuc
+
+
 def tutar_dene(metin: str, desen: re.Pattern[str], bicim: str) -> Decimal | None:
     """Yazım desene uyuyor VE para kuralıyla çözülüyorsa tutar, değilse None. OCR şekli tutan ama bozuk yazım üretebilir
     ('01,098,765,432.10' gibi — sayı uydurma: başa fazladan sıfır) — böyle bir değer para.tutar_coz'da hata verir; çağıran hücreyi
@@ -217,7 +249,8 @@ def sutun_sozcukleri(satir: OcrSatir, hedef_sag: int, pay: int = SUTUN_PAYI) -> 
     gürültü ('oo' gibi küçük lekeler) ve başlığın soluna taşan geniş sayı (1,098,765,432.10) böylece hücreye karışmaz — eski kural
     (başlığın sol kenarından aralık) gerçek Akbank belgesinde 'oo' + sayıyı '001,234,…' diye birleştiriyordu (T-52).
     OCR sayıyı böldüyse hemen soldaki parça da hücreye alınır: sol parça ayraçla ya da işaretle bitiyorsa ('-1,' / '-') ya da sağ parça
-    ayraçla başlıyorsa (',400,000.00' — gerçek Akbank belgesi 04.08) ve sol parça yalnız işaret+rakamsa."""
+    ayraçla başlıyorsa (',400,000.00' — gerçek Akbank belgesi 04.08) ve sol parça işaret+rakam ya da binlik gruplu rakamsa ('-5,000' +
+    ',000,000.00' — 🔴 gerçek Akbank 07.05 ve 14.07, T-117: sol parça virgün içerdiği için alınmıyor, 7 hesap OKUNAMADI oluyordu)."""
     sozcukler = sorted(satir.sozcukler, key=lambda w: w.sol)
     secilen = [w for w in sozcukler if abs(w.sag - hedef_sag) <= pay]
     if not secilen:
@@ -227,7 +260,7 @@ def sutun_sozcukleri(satir: OcrSatir, hedef_sag: int, pay: int = SUTUN_PAYI) -> 
         komsu = sozcukler[ilk - 1]
         metin = rakamlastir(komsu.metin)
         sag_parca = rakamlastir(secilen[0].metin)
-        bolunmus = metin.endswith((",", ".")) or metin in ("-", "+") or (sag_parca.startswith((",", ".")) and re.fullmatch(r"[-+]?\d+", metin) is not None)
+        bolunmus = metin.endswith((",", ".")) or metin in ("-", "+") or (sag_parca.startswith((",", ".")) and re.fullmatch(r"[-+]?\d{1,3}(?:,\d{3})*", metin) is not None)
         if secilen[0].sol - komsu.sag <= 12 and bolunmus:
             secilen.insert(0, komsu)
             ilk -= 1
@@ -246,3 +279,21 @@ def hucre_yeniden_oku(resim, parcalar: list[Sozcuk], karakterler: str = "0123456
     """Hücrenin kendi sözcüklerinin kapladığı alan (biraz payla) rakam beyaz listesiyle yeniden okunur."""
     return hucre_oku(resim, min(w.sol for w in parcalar) - 6, min(w.ust for w in parcalar), max(w.sag for w in parcalar) + 6,
                      max(w.ust + w.yuk for w in parcalar), karakterler)
+
+
+def etiket_degeri(s: OcrSatir, etiket: str) -> list[Sozcuk]:
+    """"Etiket : değer…" satırında iki noktadan sonraki sözcükler (etiket bir ya da birkaç sözcük; düz yazımla karşılaştırılır). OCR'nin
+    iki nokta yerine gördüğü işaretler ('»', '—', '.') ve tek harflik gürültü ('Oo') atlanır (gerçek taramalar, T-52). Etiket yoksa []."""
+    sozcukler = list(s.sozcukler)
+    for i in range(len(sozcukler)):
+        j = next((k for k in range(i + 1, min(i + 4, len(sozcukler)) + 1) if duz_yazi(" ".join(w.metin for w in sozcukler[i:k])).rstrip(":") == etiket), None)
+        if j is not None:
+            kalan = sozcukler[j:]
+            while kalan and (kalan[0].metin in (":", "-:", "—:", "—", "-", "e", "o", "Oo", "O") or not any(ch.isalnum() for ch in kalan[0].metin)):
+                kalan = kalan[1:]
+            if kalan and kalan[0].metin.startswith(":"):
+                kalan[0] = Sozcuk(kalan[0].metin.lstrip(":").strip(), kalan[0].sol, kalan[0].ust, kalan[0].gen, kalan[0].yuk, kalan[0].guven)
+                if not kalan[0].metin:
+                    kalan = kalan[1:]
+            return kalan
+    return []

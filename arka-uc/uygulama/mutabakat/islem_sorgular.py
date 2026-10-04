@@ -96,13 +96,18 @@ def beyan_bolumu(bag: psycopg.Connection, gun: Gun, liste: str) -> dict[str, obj
     return {"durum": "islem_yok_beyani", "beyan": {"kullanici": kullanici_adi, "adSoyad": ad_soyad, "zaman": zaman.isoformat()}}  # type: ignore[attr-defined]
 
 
-def gun_islemleri(bag: psycopg.Connection, gun: Gun, calisma_id: int, dil: str = "tr") -> dict[str, object] | None:
+def gun_islemleri(bag: psycopg.Connection, gun: Gun, calisma_id: int, dil: str = "tr",
+                  beyanlar: dict[str, object] | None = None) -> dict[str, object] | None:
     """Çalıştırmanın işlem mutabakatı {vadeli, kredi, doviz} `dil`de (ekranın "islemler"i ve raporun sayfaları); çalıştırma işlem
-    mutabakatı kapalıyken yapıldıysa None. Bayrağa bakmaz (dosya başı)."""
+    mutabakatı kapalıyken yapıldıysa None. Bayrağa bakmaz (dosya başı). `beyanlar` (T-106): kredi / döviz beyanı günündür, çalıştırmanın
+    değil; yeniden açılmış günün eski kapanışının raporu beyanları kapanış anındaki hâlinden alır (mutabakat/kapanislar.py), günün
+    bugünkü hâlinden değil. Verilmezse günün geçerli beyanı (bugünkü davranış)."""
     dil = dil_sec(dil)
     vadeli = vadeli_bolumu(bag, calisma_id, dil)
     if vadeli is None:
         return None
+    if beyanlar is not None:
+        return {"vadeli": vadeli, **{liste: beyanlar[liste] for liste in BEYAN_LISTELERI}}
     return {"vadeli": vadeli, **{liste: beyan_bolumu(bag, gun, liste) for liste in BEYAN_LISTELERI}}
 
 

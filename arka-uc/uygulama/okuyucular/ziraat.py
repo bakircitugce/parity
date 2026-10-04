@@ -23,7 +23,7 @@ from decimal import Decimal
 
 from .. import iban, para
 from . import ocr
-from .ekstre import Ekstre, Hareket, Kaynak, bakiye_zincirini_denetle, donem_gunu
+from .ekstre import Ekstre, Hareket, Kaynak, bakiye_zincirini_denetle, donem_cozumu
 from .pdf_metin import duz_yazi
 from .tablo import OkumaHatasi
 
@@ -51,24 +51,6 @@ def _kaynak(s: ocr.OcrSatir) -> Kaynak:
     return Kaynak(s.no, s.sayfa)
 
 
-def _etiket_degeri(s: ocr.OcrSatir, etiket: str) -> list[ocr.Sozcuk]:
-    """"Etiket : değer…" satırında iki noktadan sonraki sözcükler (etiket bir ya da birkaç sözcük; düz yazımla karşılaştırılır)."""
-    sozcukler = list(s.sozcukler)
-    for i in range(len(sozcukler)):
-        j = next((k for k in range(i + 1, min(i + 4, len(sozcukler)) + 1) if duz_yazi(" ".join(w.metin for w in sozcukler[i:k])).rstrip(":") == etiket), None)
-        if j is not None:
-            kalan = sozcukler[j:]
-            while kalan and (kalan[0].metin in (":", "-:", "—:", "—", "-", "e", "o", "Oo", "O") or not any(ch.isalnum() for ch in kalan[0].metin)):
-                # OCR'nin iki nokta yerine gördüğü işaretler ('»', '—') ve tek harflik gürültü atlanır (gerçek taramalar, T-52)
-                kalan = kalan[1:]
-            if kalan and kalan[0].metin.startswith(":"):
-                kalan[0] = ocr.Sozcuk(kalan[0].metin.lstrip(":").strip(), kalan[0].sol, kalan[0].ust, kalan[0].gen, kalan[0].yuk, kalan[0].guven)
-                if not kalan[0].metin:
-                    kalan = kalan[1:]
-            return kalan
-    return []
-
-
 class ZiraatOcr:
     ad = AD
     surum = SURUM
@@ -89,7 +71,7 @@ class ZiraatOcr:
             if "iban" in duz and hesap_no is None and not hesap:
                 hesap, hesap_no, iban_kaynak = self._iban(resim, s)
             elif duz.startswith("doviz cinsi") and para_birimi is None:
-                degerler = _etiket_degeri(s, "doviz cinsi")
+                degerler = ocr.etiket_degeri(s, "doviz cinsi")
                 if degerler:
                     # OCR 'TRY'yi 'ARE' okuyabiliyor (gerçek tarama, T-52): yalnız bilinen para birimi kabul edilir, değilse hücre yeniden okunur
                     para_birimi = ocr.para_birimi_oku(resim, degerler)
@@ -98,9 +80,9 @@ class ZiraatOcr:
                         raise OkumaHatasi("deger", f"sayfa {s.sayfa} satır {s.no}: para birimi okunamadı ('{okunan}'; bilinen bir para birimi değil)")
                     para_kaynak = _kaynak(s)
             elif duz.startswith("donemi") and donem is None:
-                donem, donem_kaynak = self._donem(resim, s), _kaynak(s)
+                (donem, donem_basi), donem_kaynak = self._donem(resim, s), _kaynak(s)
             elif duz.startswith("bakiye") and kapanis is None and sutunlar is None:
-                degerler = _etiket_degeri(s, "bakiye")
+                degerler = ocr.etiket_degeri(s, "bakiye")
                 if degerler:
                     kapanis, kapanis_kaynak = self._tutar_sozcukleri(resim, degerler, s), _kaynak(s)
             elif duz.startswith("tarih") and "bakiye" in duz and "tutar" in duz:
@@ -133,12 +115,13 @@ class ZiraatOcr:
             okuyucu=f"{AD}/{SURUM}", banka=BANKA, iban=hesap, tarih=donem, para_birimi=para_birimi, acilis=acilis, kapanis=kapanis,
             hareketler=tuple(hareketler), banka_borc_toplami=None, banka_alacak_toplami=None,
             kaynaklar={k: v for k, v in kaynaklar.items() if v is not None}, hesap_no=hesap_no or "", banka_kodu=BANKA_KODU,
+            donem_basi=donem_basi,
         )]
 
     @staticmethod
     def _iban(resim, s: ocr.OcrSatir) -> tuple[str, str, Kaynak]:  # type: ignore[no-untyped-def]
         """(tam IBAN, maskeli kimlik, kaynak) — maskesizse doğrulanır; maskeliyse yıldızlı yazım kimlik olur."""
-        degerler = _etiket_degeri(s, "iban")
+        degerler = ocr.etiket_degeri(s, "iban")
         if not degerler:
             raise OkumaHatasi("deger", f"sayfa {s.sayfa} satır {s.no}: IBAN değeri yok")
         w = degerler[0]
@@ -156,10 +139,10 @@ class ZiraatOcr:
             raise OkumaHatasi("deger", f"sayfa {s.sayfa} satır {s.no}: IBAN okunamadı ({hata.kod})") from None
 
     @staticmethod
-    def _donem(resim, s: ocr.OcrSatir) -> date:  # type: ignore[no-untyped-def]
+    def _donem(resim, s: ocr.OcrSatir) -> tuple[date, date | None]:  # type: ignore[no-untyped-def]
         """'Dönemi : gg.aa.yyyy - gg.aa.yyyy': tarih görünümlü sözcükler alınır (OCR gürültüsü 'Oo' atlanır); iki tarih çıkmazsa değer
         alanı rakam beyaz listesiyle bütün olarak yeniden okunur (gerçek 06.08 taraması, T-52)."""
-        degerler = _etiket_degeri(s, "donemi")
+        degerler = ocr.etiket_degeri(s, "donemi")
         if not degerler:
             raise OkumaHatasi("tarih", f"sayfa {s.sayfa} satır {s.no}: dönem okunamadı (beklenen '05.08.2026 - 05.08.2026')")
         adaylar = [ocr.rakamlastir(w.metin).replace(",", ".") for w in degerler]
@@ -171,11 +154,7 @@ class ZiraatOcr:
         if len(yazilar) < 2:
             raise OkumaHatasi("tarih", f"sayfa {s.sayfa} satır {s.no}: dönem okunamadı ('{' '.join(adaylar)[:30]}'; beklenen '05.08.2026 - 05.08.2026')")
         bas, son = _tarih(yazilar[0]), _tarih(yazilar[1])
-        gun = donem_gunu(bas, son)
-        if gun is None:
-            raise OkumaHatasi("tarih", f"dönem birden çok günü kapsıyor ({bas.isoformat()} - {son.isoformat()}); ekstrenin hangi güne ait olduğu "
-                                       "tahmin edilmez (yalnız ertesi güne ya da hafta sonuna uzanan dönem başladığı güne yazılır)")
-        return gun
+        return donem_cozumu(bas, son)  # ay boyu dönem (01.08.2026 - 31.08.2026) dönemin son gününe (T-115)
 
     @staticmethod
     def _sutunlar(s: ocr.OcrSatir) -> dict[str, tuple[int, int]]:

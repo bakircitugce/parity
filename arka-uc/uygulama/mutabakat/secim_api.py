@@ -7,9 +7,9 @@ Gün = şirket + tarih (T-36; şirket X-Sirket başlığı ya da ?sirket=KOD ile
 
 - Seçim ancak gerçekten çatışma varsa yapılır (o gün o IBAN için en az iki farklı dosyada ekstre); seçilen dosya
   adaylardan biri olmalı. Adaylar son çalıştırmada okunmuş ekstrelerdir (çatışma sonuçta MÜKERRER BELGE olarak görülür).
-- Seçim ya da kaldırma günün girdisini değiştirir: gün kendiliğinden yeniden hesaplanır (OK'ler yerindeyse); eski sonuç ve
-  onayları geçersiz olur. Kapalı günde seçim yapılamaz. Her seçim denetim kaydına yazılır.
-- Düzeltilmiş belge yüklemek de bir yoldur: yanlış dosya günden çıkarılır, doğrusu eklenir (OK'ler yeniden alınır).
+- Seçim ya da kaldırma günün girdisini değiştirir: gün kendiliğinden yeniden hesaplanır (T-120: hazine ve muhasebe teyidini
+  beklemez); eski sonuç ve onayları geçersiz olur. Kapalı günde seçim yapılamaz. Her seçim denetim kaydına yazılır.
+- Düzeltilmiş belge yüklemek de bir yoldur: yanlış dosya günden çıkarılır, doğrusu eklenir (teyit düşer, yeniden işaretlenir).
 - Seçim değişince bağımlı öteki açık günler de yeniden hesaplanır (ertesi günün sürekliliği seçilen belgeye dayanır — GPT S5);
   bağımlılık günün BÜTÜN dosyalarının en eski ekstre tarihine göre bulunur (GPT Y2/Z2).
 """

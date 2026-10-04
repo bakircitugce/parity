@@ -19,6 +19,7 @@ Dosya alma (T-10) — POST /api/dosyalar: günün T-Base raporu ve ekstreleri te
   günün dosyalarına sokar, ilk sayfası "Daily Transactions" olan kitap ise ikinci T-Base raporu sanılıyordu.
 - T-Base Investment dökümü (tür `investment`) olağan dosya gibi saklanır ve güne girer; işlem mutabakatı açıkken okunur ve
   karşılaştırılır (T-42a, ayar ISLEM_MUTABAKATI; hazirlik.py) — o zaman IBAN'ları da belgenin şirketini belirler (sirketler.py).
+- Sabah tek tuş (T-135) posta kutusundan çektiği e-postaları `dosya_al` ile bu yoldan alır (kaynak 'posta' ya da 'klasor').
 """
 
 from __future__ import annotations
@@ -37,7 +38,7 @@ from .eposta_alma import epostayi_isle
 from .mutabakat.calistirma import sonraki_gunleri_yenile
 from .mutabakat.gun import Gun
 from .mutabakat.saklama import en_eski_ekstre_tarihi
-from .mutabakat.gun_durumu import GunKapali, gunu_boz, kapaliysa_dur
+from .mutabakat.gun_durumu import DOSYA_DEGISTI, GunKapali, gunu_boz, kapaliysa_dur
 from .hatalar import UygulamaHatasi
 from .kullanicilar import Kullanici
 from .oturum import gecerli_kullanici, istemci_adresi, rol_gerekli
@@ -84,7 +85,7 @@ def _gune_ekle(bag: psycopg.Connection, gun: Gun | None, dosya_id: int, kullanic
                    (gun.sirket_id, gun.tarih, dosya_id, kullanici.id)).fetchone():
         denetim.yaz(bag, "gune_dosya_eklendi", kullanici_id=kullanici.id, kullanici_adi=kullanici.kullanici_adi,
                     nesne=f"dosya:{dosya_id}", ayrinti=gun.denetim(), adres=adres)
-        gunu_boz(bag, gun, "günün dosyaları değişti", kullanici, adres)
+        gunu_boz(bag, gun, DOSYA_DEGISTI, kullanici, adres)  # teyit düşer; ekran "dosyalar değişti" der (teyit.teyit_dustu_mu)
         sonraki_gunleri_yenile(bag, gun, "önceki günün dosyaları değişti", kullanici, adres,
                                esik=en_eski_ekstre_tarihi(bag, dosya_id=dosya_id))
 
@@ -132,39 +133,55 @@ def dosya_yukle(
     bag: psycopg.Connection = Depends(baglanti),
 ) -> dict[str, object]:
     """Tek dosyayı alır: yeni ise 201, aynı içerik daha önce geldiyse 200 ve `tekrar: true`."""
-    en_cok = istek.app.state.ayarlar.dosya_en_cok_mb * 1024 * 1024
-    if not icerik:
-        raise UygulamaHatasi(422, "dosya_bos", "Dosya boş")
-    if len(icerik) > en_cok:
-        raise UygulamaHatasi(413, "dosya_cok_buyuk", f"Dosya en çok {en_cok // (1024 * 1024)} MB olabilir")
+    en_cok_mb = istek.app.state.ayarlar.dosya_en_cok_mb
+    boyutu_denetle(icerik, en_cok_mb)
     ad = _ad(istek)
     gun = _gun(istek, kullanici, bag)
+    govde, yeni = dosya_al(bag, icerik or b"", ad, gun, kullanici, istemci_adresi(istek), en_cok_mb)
+    if yeni:
+        cevap.status_code = 201
+    return govde
+
+
+def boyutu_denetle(icerik: bytes | None, en_cok_mb: int) -> None:
+    """Boş dosya 422 dosya_bos, sınırı aşan 413 dosya_cok_buyuk."""
+    if not icerik:
+        raise UygulamaHatasi(422, "dosya_bos", "Dosya boş")
+    if len(icerik) > en_cok_mb * 1024 * 1024:
+        raise UygulamaHatasi(413, "dosya_cok_buyuk", f"Dosya en çok {en_cok_mb} MB olabilir")
+
+
+def dosya_al(bag: psycopg.Connection, icerik: bytes, ad: str, gun: Gun | None, kullanici: Kullanici, adres: str, en_cok_mb: int,
+             kaynak: str = "yukleme") -> tuple[dict[str, object], bool]:
+    """Tek dosyayı saklar, (gün verildiyse) güne bağlar, denetim kaydını yazar ve KAYDEDER (commit); (cevap gövdesi, yeni mi).
+    POST /api/dosyalar ve sabah tek tuş (T-135, sabah/akis.py) AYNI yoldan geçer: posta kutusundan çekilen e-posta elle yüklenen
+    gibi parçalarına ayrılır, aynı tekrar ve şirket kurallarına uyar. `kaynak` dosyanın nereden geldiği (göç 0004: yukleme · posta ·
+    klasor); elle yüklemede 'yukleme' — denetim ayrıntısı o zaman bugünküyle birebir aynıdır."""
+    boyutu_denetle(icerik, en_cok_mb)
     ozet = hashlib.sha256(icerik).hexdigest()
     tespit = tespit_et(icerik, ad)
     if tespit.tur == "calisma_dosyasi":  # T-98: girdi değil — saklanmaz, güne girmez (bkz. dosya başı)
         raise UygulamaHatasi(422, "calisma_dosyasi", "Çalışma kitabı (günlük mutabakat şablonu) girdi değil; saklanmadı")
-    adres = istemci_adresi(istek)
-
     satir = bag.execute(
-        f"INSERT INTO dosya (ozet, ad, tur, bicim, boyut, icerik, kaynak, yukleyen_id) VALUES (%s, %s, %s, %s, %s, %s, 'yukleme', %s) "
+        f"INSERT INTO dosya (ozet, ad, tur, bicim, boyut, icerik, kaynak, yukleyen_id) VALUES (%s, %s, %s, %s, %s, %s, %s, %s) "
         f"ON CONFLICT (ozet) DO NOTHING RETURNING {_ALANLAR}",
-        (ozet, ad, tespit.tur, tespit.bicim, len(icerik), icerik, kullanici.id),
+        (ozet, ad, tespit.tur, tespit.bicim, len(icerik), icerik, kaynak, kullanici.id),
     ).fetchone()
+    nereden = {} if kaynak == "yukleme" else {"kaynak": kaynak}
     if satir is None:  # aynı içerik daha önce yüklenmiş
         onceki = bag.execute(f"SELECT {_ALANLAR} FROM dosya WHERE ozet = %s", (ozet,)).fetchone()
         denetim.yaz(bag, "dosya_tekrar", kullanici_id=kullanici.id, kullanici_adi=kullanici.kullanici_adi,
-                    nesne=f"dosya:{onceki[0]}", ayrinti={"ad": ad, "ozet": ozet}, adres=adres)
+                    nesne=f"dosya:{onceki[0]}", ayrinti={"ad": ad, "ozet": ozet, **nereden}, adres=adres)
         eposta = _guvenli_bagla(bag, onceki, icerik, tespit.bicim, gun, kullanici, adres)
         bag.commit()
-        return _disari(onceki, tekrar=True, uyarilar=tuple(eposta["uyarilar"]) if eposta else (), eposta=eposta)  # type: ignore[arg-type]
+        return _disari(onceki, tekrar=True, uyarilar=tuple(eposta["uyarilar"]) if eposta else (), eposta=eposta), False  # type: ignore[arg-type]
     denetim.yaz(bag, "dosya_yuklendi", kullanici_id=kullanici.id, kullanici_adi=kullanici.kullanici_adi, nesne=f"dosya:{satir[0]}",
                 ayrinti={"ad": ad, "ozet": ozet, "boyut": len(icerik), "bicim": tespit.bicim, "tur": tespit.tur,
-                         "uyarilar": list(tespit.uyarilar)}, adres=adres)
+                         "uyarilar": list(tespit.uyarilar), **nereden}, adres=adres)
     eposta = _guvenli_bagla(bag, satir, icerik, tespit.bicim, gun, kullanici, adres)
     bag.commit()
-    cevap.status_code = 201
     uyarilar = tespit.uyarilar + (tuple(eposta["uyarilar"]) if eposta else ())  # type: ignore[arg-type]
-    return _disari(satir, tekrar=False, uyarilar=uyarilar, eposta=eposta)
+    return _disari(satir, tekrar=False, uyarilar=uyarilar, eposta=eposta), True
 
 
 @yonlendirici.get("/api/dosyalar")

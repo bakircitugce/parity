@@ -13,7 +13,12 @@ Geri gönderme:
 Bana gelenler:
 - Kontrol eden / onaylayan: sırası kendi rolünde olan açık günler ("onay_bekliyor").
 - Hazırlayan: sırası hazırlayanda olan günler (onaylayıp kontrole gönderecek) ve geri gönderilen günler ("geri_gonderildi").
+  T-120: sıra zincirin ilk adımındayken hazine ve muhasebe teyidi yoksa iş "teyit_bekleniyor"dur (önce "bilgi aldım" işaretlenir,
+  sonra onaylanır — onaylar.py 409 teyit_eksik); teyit varsa "onay_bekliyor".
 - Yönetici finansal onay vermez; yalnız geri gönderilenleri görür (yeniden çalıştırabilir).
+- Yeniden açılmış gün (T-106): henüz yeniden karşılaştırılmadıysa (günün son çalıştırması yeniden açılan kapanış) hazırlayana ve yöneticiye
+  "karsilastirma_bekleniyor" işi (kademe hazırlayan; geç ekstre eklenip karşılaştırma çalıştırılır); karşılaştırıldıktan sonra olağan
+  teyit / onay işleri. Yeniden açılmış günün her işi "yenidenAcma" işaretini taşır (kim, ne zaman, neden, hangi kapanış); öteki işlerde alan yok.
 - Liste kişinin görebildiği şirketlerle sınırlıdır; her iş şirket koduyla gelir (ekran o şirkete geçip günü açar).
 """
 
@@ -25,8 +30,10 @@ from .. import denetim
 from ..hatalar import UygulamaHatasi
 from ..kullanicilar import Kullanici
 from .gun import Gun
-from .gun_durumu import calismayi_bozar, gecerli_calisma, gunu_kilitle
+from .gun_durumu import calismayi_bozar, gecerli_calisma, gecerli_oklar, gunu_kilitle
+from .kapanislar import son_yeniden_acma
 from .onaylar import KADEMELER, gorulen_mi, onay_durumu
+from .teyit import teyit_var_mi
 
 
 def son_geri_gonderme(bag: psycopg.Connection, gun: Gun) -> dict[str, object] | None:
@@ -79,15 +86,42 @@ def gelen_isler(bag: psycopg.Connection, kullanici: Kullanici, sirket_idleri: li
             durum = onay_durumu(bag, calisma)
             if durum["siradaki"] == kullanici.rol and all(v["kullaniciAdi"] != kullanici.kullanici_adi for v in durum["verilen"]):  # type: ignore[union-attr]
                 sayilar = dict(bag.execute("SELECT sonuc, count(*) FROM mutabakat WHERE calisma_id = %s GROUP BY sonuc", (calisma,)).fetchall())
-                isler.append({"tarih": tarih.isoformat(), "sirket": kod, "tur": "onay_bekliyor", "kademe": durum["siradaki"],
-                              "zaman": baslatildi.isoformat(), "sayilar": sayilar, "verilen": durum["verilen"], "geriGonderme": None})
+                ilk_adim = durum["siradaki"] == durum["kademeler"][0]  # type: ignore[index]
+                tur = "teyit_bekleniyor" if ilk_adim and not teyit_var_mi(gecerli_oklar(bag, Gun(sirket_id, kod, tarih))) else "onay_bekliyor"
+                isler.append(_isaretle(bag, Gun(sirket_id, kod, tarih), {
+                    "tarih": tarih.isoformat(), "sirket": kod, "tur": tur, "kademe": durum["siradaki"],
+                    "zaman": baslatildi.isoformat(), "sayilar": sayilar, "verilen": durum["verilen"], "geriGonderme": None}))
     if kullanici.rol in ("hazirlayan", "yonetici"):
+        for gun in _karsilastirma_bekleyenler(bag, sirket_idleri):  # T-106: yeniden açıldı, henüz karşılaştırılmadı
+            isler.append(_isaretle(bag, gun, {"tarih": gun.tarih.isoformat(), "sirket": gun.sirket_kodu, "tur": "karsilastirma_bekleniyor",
+                                              "kademe": KADEMELER[0], "zaman": None, "sayilar": {}, "verilen": [], "geriGonderme": None}))
         gunler = [Gun(s, k, t) for s, k, t in bag.execute(
             "SELECT DISTINCT c.sirket_id, s.kod, c.tarih FROM geri_gonderme g JOIN mutabakat_calismasi c ON c.id = g.calisma_id "
             "JOIN sirket s ON s.id = c.sirket_id WHERE c.sirket_id = ANY(%s)", (sirket_idleri,)).fetchall()]
         for gun in gunler:
             geri = son_geri_gonderme(bag, gun)
             if geri is not None:
-                isler.append({"tarih": gun.tarih.isoformat(), "sirket": gun.sirket_kodu, "tur": "geri_gonderildi", "kademe": geri["kademe"],
-                              "zaman": geri["gonderildi"], "sayilar": {}, "verilen": [], "geriGonderme": geri})
+                isler.append(_isaretle(bag, gun, {"tarih": gun.tarih.isoformat(), "sirket": gun.sirket_kodu, "tur": "geri_gonderildi",
+                                                  "kademe": geri["kademe"], "zaman": geri["gonderildi"], "sayilar": {}, "verilen": [],
+                                                  "geriGonderme": geri}))
     return sorted(isler, key=lambda i: (str(i["tarih"]), str(i["zaman"]), str(i["sirket"])), reverse=True)
+
+
+def _isaretle(bag: psycopg.Connection, gun: Gun, is_: dict[str, object]) -> dict[str, object]:
+    """T-106: gün yeniden açıldıysa işe "yenidenAcma" (son açılış) eklenir; karşılaştırma bekleyen işin zamanı açılış zamanıdır.
+    Hiç açılmamış günün işi değişmez (alan yok)."""
+    acma = son_yeniden_acma(bag, gun)
+    if acma is not None:
+        is_["yenidenAcma"] = acma
+        if is_["zaman"] is None:
+            is_["zaman"] = acma["acildi"]
+    return is_
+
+
+def _karsilastirma_bekleyenler(bag: psycopg.Connection, sirket_idleri: list[int]) -> list[Gun]:
+    """Yeniden açılmış ve o günden beri karşılaştırılmamış günler: günün son çalıştırması, son yeniden açılan kapanıştır (geçerli
+    çalıştırma yok). Karşılaştırılıp sonra başka nedenle bozulan gün buraya girmez (öteki açık günler gibi)."""
+    return [Gun(s, k, t) for s, k, t in bag.execute(
+        "SELECT DISTINCT y.sirket_id, s.kod, y.tarih FROM gun_yeniden_acma y JOIN sirket s ON s.id = y.sirket_id "
+        "WHERE y.sirket_id = ANY(%s) AND y.calisma_id = (SELECT max(c.id) FROM mutabakat_calismasi c "
+        "WHERE c.sirket_id = y.sirket_id AND c.tarih = y.tarih)", (sirket_idleri,)).fetchall()]

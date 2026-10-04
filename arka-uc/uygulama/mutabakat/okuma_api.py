@@ -7,7 +7,9 @@ Günün dosyalarından ne okunduğunu, karşılaştırmayı çalıştırmadan g�
   ve üç doğrulama denetimi (açıklamaları `dil`de);
 - hiç okunamayan dosyanın nedeni (kod ve açıklama; ekran kodu kendi dilinde başlığa çevirir);
 - hesaba bağlanamayan ekstreler (`eslesmeyenler`, T-48): hesap no, banka, para birimi, tarih, kapanış, neden (listede yok /
-  birden çok aday) — karşılaştırmaya girmez, ekranda "eşleşmedi" olarak görünür.
+  birden çok aday) — karşılaştırmaya girmez, ekranda "eşleşmedi" olarak görünür;
+- çok hesaplı belgede okunamayan hesaplar (`kismi`, T-122): hesap (IBAN ya da hesap no, tamamı) ve kısaltılmışı (uyarıyla aynı yazım),
+  satır, kod, okuyucunun nedeni — ekran "N hesap: M okundu, K okunamadı" notu ve hesap başına satır yazar.
 Aynı hesap-gün için birden çok dosyada ekstre varsa `catismalar` adayları ve insanın seçimiyle döner (seçim ekranı bunu
 kullanır; sunucudaki seçim kuralıyla aynı: o gün, o IBAN, en az iki ayrı dosya).
 İşlem mutabakatı açıkken (T-42a) her dosyada `islemListesi`: okunmuş T-Base vadeli listesinin özeti (okunan satır sayısı, listenin günü,
@@ -30,8 +32,9 @@ from ..veritabani import baglanti
 from . import saklama
 from .gun import Gun
 from .islem_sorgular import liste_ozeti
-from .kapsam import GunBelgesi
+from .kapsam import GunBelgesi, hesap_kisalt
 from .karsilastirma import ayni_kapanis
+from ..okuyucular.ekstre import Ekstre
 from .okuma import GunOkumasi, OkunanDosya, gunu_oku
 
 yonlendirici = APIRouter()
@@ -43,10 +46,18 @@ def _ekstre(sira: int, belge: GunBelgesi, hesaplar: dict[str, str], dil: str) ->
         "sira": sira, "banka": e.banka, "iban": e.iban, "hesap": hesaplar.get(e.iban), "tarih": e.tarih.isoformat(),
         "paraBirimi": e.para_birimi, "acilis": None if e.acilis is None else duz_yaz(e.acilis), "kapanis": duz_yaz(e.kapanis),
         "hareketSayisi": len(e.hareketler), "okuyucu": e.okuyucu,
-        "kapanisHucresi": yaz("hucre", {"satir": hucre.satir, "sutun": hucre.sutun}, dil) if hucre else None,
+        "kapanisHucresi": yaz("hucre", {"satir": hucre.satir, "sutun": hucre.sutun}, dil) if hucre else _kural_metni(e, dil),
+        "bakiyeKaynagi": e.bakiye_kaynagi,  # T-118: belge · onceki_gun · sifir (hareketsiz_belge: çözülmedi, OKUNAMADI)
         "dogrulama": belge.dogrulama.sonuc,
         "denetimler": [{"ad": d.ad, "durum": d.durum, "aciklama": d.metin(dil)} for d in belge.dogrulama.denetimler],
     }
+
+
+def _kural_metni(e: Ekstre, dil: str) -> str | None:
+    """T-118: bankanın bakiyesi ekstreden değil kuraldansa, hücre yerine kuralın cümlesi (ekran "satır x, sütun y" yerine bunu yazar)."""
+    if e.bakiye_kaynagi not in ("onceki_gun", "sifir"):
+        return None
+    return yaz(f"bakiye_kaynagi_{e.bakiye_kaynagi}", {"tarih": e.bakiye_kaynagi_tarihi.isoformat()} if e.bakiye_kaynagi_tarihi else {}, dil)
 
 
 def _dosya(d: OkunanDosya, tarih: date, hesaplar: dict[str, str], dil: str) -> dict[str, object]:
@@ -61,6 +72,7 @@ def _dosya(d: OkunanDosya, tarih: date, hesaplar: dict[str, str], dil: str) -> d
         "eslesmeyenler": [{"sira": e.sira, "hesapNo": e.ekstre.hesap_no or e.ekstre.iban, "banka": e.ekstre.banka, "tarih": e.ekstre.tarih.isoformat(),
                            "paraBirimi": e.ekstre.para_birimi, "kapanis": duz_yaz(e.ekstre.kapanis), "durum": e.durum, "adaylar": list(e.adaylar)}
                           for e in d.eslesmeyenler],  # T-48: hesaba bağlanamayan ekstreler (insana düşer); IBAN'lı ama bağlanamayan (para birimi yok, listede yok — T-52) belgede kimlik IBAN'dır
+        "kismi": [{"hesap": k.hesap, "hesapKisa": hesap_kisalt(k.hesap), "satir": k.satir, "kod": k.kod, "neden": k.neden} for k in d.kismi],  # T-122
         "hata": None if d.hata is None else {"kod": d.hata[0], "neden": d.hata[1]}}
     if islem_ayari.acik_mi():  # T-42a: çalıştırmayla aynı bayrakla okundu (okuma.gunu_oku)
         govde["islemListesi"] = liste_ozeti(d.islem) if d.islem is not None else None

@@ -10,6 +10,9 @@ Canlı ilerleme (T-59) — uzun süren işlerde (günün dosyalarının okunmas�
 
 Adımlar (sırayla): dosya_okunuyor (dosya, sira, toplam) → hesaplar_baglaniyor → dogrulaniyor (ekstre) →
 [yalnız çalıştırmada] karsilastiriliyor (hesap) → kaydediliyor → tamamlandi.
+Sabah tek tuş (T-135, iş "sabah"): posta_cekiliyor → posta_kaydediliyor (sira, toplam) → posta_yukleniyor (sira, toplam); sonra
+karşılaştırma kendi işini ("calistirma") açar — ekran bunu sabahın son adımı sayar (arayuz gun/sabahIlerleme.ts). Değerlerde e-posta
+adresi, konu ya da dosya adı YOK: yalnız sayılar (gizlilik).
 """
 
 from __future__ import annotations
@@ -20,8 +23,9 @@ from dataclasses import dataclass, field
 
 from .mutabakat.gun import Gun
 
-ISLER = ("okuma", "calistirma")
-ADIMLAR = ("dosya_okunuyor", "hesaplar_baglaniyor", "dogrulaniyor", "karsilastiriliyor", "kaydediliyor", "tamamlandi")
+ISLER = ("okuma", "calistirma", "sabah")
+ADIMLAR = ("dosya_okunuyor", "hesaplar_baglaniyor", "dogrulaniyor", "karsilastiriliyor", "kaydediliyor", "tamamlandi",
+           "posta_cekiliyor", "posta_kaydediliyor", "posta_yukleniyor")
 
 
 @dataclass

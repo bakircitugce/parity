@@ -71,6 +71,13 @@ def sabit_zip(icerik: bytes, zaman: datetime) -> bytes:
     return cikti.getvalue()
 
 
+def _neden(s: dict[str, object]) -> str:
+    """Neden hücresi. FARK satırında farkın izi (T-126) aynı hücreye " · " ile eklenir (aciklama.metin'in "ek" ayracı): sütun düzeni,
+    başlıklar ve öteki satırlar değişmez; izi olmayan satırda (OK, eski kayıt, uydurma veri) hücre eskisi gibi yalnız neden."""
+    iz = s.get("farkinIzi")
+    return f"{s['sebep']} · {iz['aciklama']}" if isinstance(iz, dict) and iz.get("aciklama") else str(s["sebep"])
+
+
 def _sonuc_sayfasi(ws, veri: RaporVerisi, dil: str, stil: RaporStili) -> None:  # type: ignore[no-untyped-def]
     m = METIN[dil]
     for sutun, alan in enumerate(_SONUC_ALANLARI, start=1):
@@ -81,7 +88,7 @@ def _sonuc_sayfasi(ws, veri: RaporVerisi, dil: str, stil: RaporStili) -> None:  
         for sutun, deger in enumerate(
                 [s["hesap"]["ad"], s["hesap"]["iban"], s["hesap"]["paraBirimi"], _tutar(s["sap"]), _tutar(s["tbase"]),  # type: ignore[index]
                  _tutar(s["banka"]), _tutar(f["bankaSap"]), _tutar(f["bankaTbase"]), _tutar(f["tbaseSap"]),  # type: ignore[index]
-                 SONUC[dil][str(s["sonuc"])], TUTMAYAN[dil][str(s["tutmayan"])], s["sebep"], k["raporSatiri"],  # type: ignore[index]
+                 SONUC[dil][str(s["sonuc"])], TUTMAYAN[dil][str(s["tutmayan"])], _neden(s), k["raporSatiri"],  # type: ignore[index]
                  k["ekstreDosyasi"], k["kapanisHucresi"]], start=1):  # type: ignore[index]
             ws.cell(row=satir, column=sutun, value=deger)
         satir_bicimle(ws, satir, _SONUC_TURLERI, stil, satir_tonu(str(s["sonuc"])))

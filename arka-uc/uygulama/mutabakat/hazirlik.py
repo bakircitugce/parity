@@ -10,6 +10,8 @@ Günün hazırlığı — günün dosyalarını okur (T-Base raporu, ekstreler, 
   tanınmadı" diye her çalıştırmada uyarı vermesi, girdi olmayan bir dosyayı insana "okunamadı" diye göstermek olurdu.
 - Hiç okunamayan dosya (bozuk, tanınmayan) `okunamayanlar`a hata koduyla ve nedeniyle girer: kapsamda uyarı olur, sessizce düşmez.
   Okuyucu beklenmedik hatayla çökerse neden sade cümledir; istisnanın kendisi yalnız günlüğe yazılır.
+- Çok hesaplı belgede okunamayan hesap (T-122, okuyucular/ekstre.KismiHata) `kismi`de taşınır: okunabilen hesaplar ekstre olarak girer,
+  okunamayan hesap kapsamda "hesap_okunamadi" uyarısı olur (dosya, hesap, satır, kod, neden); karşılaştırmada o hesap "ekstre yok".
 - Doğrulamadaki "önceki ekstre", ÇALIŞTIRMA ANINDA ELDE OLAN ekstreler arasından seçilir (`gecmis`): aynı IBAN'ın bu
   ekstreden önceki en yeni günü. O günün iki farklı kapanışı varsa hangisi olduğu tahmin edilmez (süreklilik denenmez).
   Sınır: önceki ekstrenin kendi doğrulaması dikkate alınmaz (v1); tutarsız bir önceki belge, ertesi günü de düşürebilir.
@@ -21,8 +23,8 @@ from __future__ import annotations
 
 import logging
 from collections.abc import Iterable
-from dataclasses import dataclass
-from datetime import date
+from dataclasses import dataclass, replace
+from datetime import date, timedelta
 from decimal import Decimal
 from typing import Protocol
 
@@ -30,10 +32,11 @@ from ..dogrulama import OncekiBelirsiz, dogrula
 from ..dosya_turu import Tespit, tespit_et
 from ..okuyucular import ekstre as ekstre_okuyucu
 from ..okuyucular import tbase, tbase_yatirim
-from ..okuyucular.ekstre import Ekstre
+from ..okuyucular.ekstre import Ekstre, KismiHata
 from ..okuyucular.tablo import OkumaHatasi
 from ..okuyucular.tbase import RaporOkumasi
 from ..okuyucular.tbase_yatirim import YatirimOkumasi
+from ..takvim import is_gunu_mu
 from .kapsam import GunBelgesi, OkunamayanDosya
 
 _logger = logging.getLogger("parity.okuma")
@@ -57,6 +60,7 @@ class DosyaOkumasi:
     ekstreler: tuple[Ekstre, ...] = ()
     hata: tuple[str, str] | None = None  # kod: okuyucunun hata kodu (dosya, baslik, tutar…) ya da tur_taninmadi, okuyucu_hatasi
     islem: YatirimOkumasi | None = None  # T-Base vadeli listesi (yalnız işlem mutabakatı açıkken okunur, T-42a)
+    kismi: tuple[KismiHata, ...] = ()  # T-122: çok hesaplı belgede okunamayan hesaplar (ekstreler okunabilenler)
 
 
 def dosyayi_oku(ad: str, icerik: bytes, gun: date | None = None, *, islem_listesi: bool = False) -> DosyaOkumasi:
@@ -68,7 +72,8 @@ def dosyayi_oku(ad: str, icerik: bytes, gun: date | None = None, *, islem_listes
         if tespit.tur == "tbase_raporu":
             return DosyaOkumasi(tespit, rapor=tbase.oku(icerik, tespit.bicim, ad=ad, gun=gun))
         if tespit.tur == "ekstre":
-            return DosyaOkumasi(tespit, ekstreler=tuple(ekstre_okuyucu.oku(icerik, tespit.bicim)))
+            sonuc = ekstre_okuyucu.okuma_sonucu(icerik, tespit.bicim)  # T-122: okunabilen hesaplar + okunamayan hesaplar
+            return DosyaOkumasi(tespit, ekstreler=sonuc.ekstreler, kismi=sonuc.kismi)
         if tespit.tur == "investment":
             if not islem_listesi:  # bayrak kapalı: T-98'deki gibi tanınır, okunmaz, uyarı da üretmez
                 return DosyaOkumasi(tespit)
@@ -84,11 +89,14 @@ def dosyayi_oku(ad: str, icerik: bytes, gun: date | None = None, *, islem_listes
         return DosyaOkumasi(tespit, hata=("okuyucu_hatasi", "okuyucu bu belgeyi okuyamadı; belge insana düşer"))
 
 
-def dosyalari_oku(dosyalar: Iterable[tuple[str, bytes]], gun: date | None = None) -> tuple[list[tuple[str, RaporOkumasi]], list[tuple[str, Ekstre]], list[OkunamayanDosya]]:
-    """(raporlar, ekstreler, okunamayanlar) — her biri dosya adıyla; okunamayan hata koduyla ve nedeniyle."""
+def dosyalari_oku(dosyalar: Iterable[tuple[str, bytes]], gun: date | None = None) -> tuple[
+        list[tuple[str, RaporOkumasi]], list[tuple[str, Ekstre]], list[OkunamayanDosya], list[tuple[str, KismiHata]]]:
+    """(raporlar, ekstreler, okunamayanlar, kısmi hatalar) — her biri dosya adıyla; okunamayan hata koduyla ve nedeniyle; kısmi hata
+    (T-122) çok hesaplı belgede okunamayan hesap — kapsam_kur'un `kismi` girdisi."""
     raporlar: list[tuple[str, RaporOkumasi]] = []
     ekstreler: list[tuple[str, Ekstre]] = []
     okunamayanlar: list[OkunamayanDosya] = []
+    kismi: list[tuple[str, KismiHata]] = []
     for ad, icerik in dosyalar:
         okuma = dosyayi_oku(ad, icerik, gun)
         if okuma.rapor is not None:
@@ -96,13 +104,73 @@ def dosyalari_oku(dosyalar: Iterable[tuple[str, bytes]], gun: date | None = None
         ekstreler += [(ad, e) for e in okuma.ekstreler]
         if okuma.hata is not None:
             okunamayanlar.append(OkunamayanDosya(ad, *okuma.hata))
-    return raporlar, ekstreler, okunamayanlar
+        kismi += [(ad, k) for k in okuma.kismi]
+    return raporlar, ekstreler, okunamayanlar, kismi
+
+
+def gune_cek(e: Ekstre, gun: date, tatiller: Iterable[date] = ()) -> Ekstre:
+    """Dönem ekstresi (ay sonu, T-115) dönem içindeki güne, anlık günlük belge yüklendiği önceki güne çekilir — üç kural (3. kural dönemsiz
+    belge için: _anlik_belgeyi_cek):
+    1. Hareketlerin hepsinin işlem tarihi biliniyorsa (T-117, Tuğçe 02.10: "ilgili gün için mutlaka bakiye var: ya geçmiş günün aynısı ya
+       da 0"): günün kapanışı = dönem kapanışı − günden SONRAKİ hareketler; hareketler güne kadar olanlar; açılış dönem başı. Bankanın
+       toplamları artık belgeyle tutmaz, silinir. 🔴 Gerçek VakıfBank taraması 25.05–01.06 (26.05 klasöründe) ve Akbank "hesap
+       hareketleri" dökümü: dönem sonu bakiyesi 01.06'nındı, 26.05 "başka gün" oluyordu. Günden sonra hareket yoksa yalnız tarih değişir.
+    2. Tarihi bilinmeyen hareket varsa eski kural: dönem günün ötesine YALNIZ iş günü olmayan günlerle uzanıyorsa güne yazılır: 🔴 Ziraat'in
+       30.04 belgesi "30.04.2026 - 02.05.2026" (1 Mayıs tatil + Cumartesi); arada iş günü varsa dokunulmaz (o günde hareket olmuş olabilir).
+    Dönem günü kapsamıyorsa (gün dönemden önce ya da sonra) dokunulmaz: belge gerçekten başka güne aittir."""
+    if e.donem_basi is None:
+        return _anlik_belgeyi_cek(e, gun, tatiller)
+    if not (e.donem_basi <= gun < e.tarih):
+        return e
+    # Kural 1 yalnız hareket listesi güvenilirse: tarihli hareketler var; ya da hiç hareket yok VE açılış = kapanış (dönem boyunca
+    # değişmemiş). Hareket listelemeyen okuyucunun kapanışı aradaki güne taşınmaz (o günün bakiyesi başka olabilir; fail-closed).
+    tarihli = bool(e.hareketler) and all(h.islem_tarihi is not None for h in e.hareketler)
+    hareketsiz = not e.hareketler and e.acilis is not None and e.acilis == e.kapanis
+    if tarihli or hareketsiz:
+        sonraki = [h for h in e.hareketler if h.islem_tarihi > gun]  # type: ignore[operator]
+        if not sonraki:
+            return replace(e, tarih=gun)
+        kapanis = e.kapanis - sum((h.tutar for h in sonraki), Decimal(0))
+        return replace(e, tarih=gun, kapanis=kapanis, hareketler=tuple(h for h in e.hareketler if h.islem_tarihi <= gun),  # type: ignore[operator]
+                       banka_borc_toplami=None, banka_alacak_toplami=None)
+    kume = set(tatiller)
+    aradakiler = (gun + timedelta(days=k) for k in range(1, (e.tarih - gun).days + 1))
+    if all(not is_gunu_mu(t, kume) for t in aradakiler):
+        return replace(e, tarih=gun)
+    return e
+
+
+def _anlik_belgeyi_cek(e: Ekstre, gun: date, tatiller: Iterable[date]) -> Ekstre:
+    """Kural 3 (04.10.2026) — anlık günlük belge (`e.bakiye_ani`; Yapı Kredi günlük cetveli "22/09/2026 tarih 08:00 itibari ile", hareketler
+    bir önceki günlük gönderimden beri) günden SONRAKİ bir ana aitse, günün sonu ile o an arasında bakiyenin değişmediği belgeden ve
+    takvimden biliniyorsa günün kapanışıdır: bankanın günü sabah biter (İş Bankası 08:00–07:59 kararı, donem_gunu), iş günü olmayan gün
+    bakiye değiştirmez (kural 2). Şartların hepsi:
+    a. belge hareket görmemiş — hareket yok ve açılış = kapanış ("bir önceki gönderinizden itibaren hareket görmemiştir");
+    b. gün ile belgenin günü ARASINDAKİ günlerin hepsi iş günü değil (arada iş günü varsa o günün hareketi bu belgeden bilinmez);
+    c. belgenin günü iş günüyse an sabah gönderimi ("gun_basi": o günün işi başlamamış). Gün içi an (16:46) çekilmez: aynı gün daha
+       önce gönderim olmuş olabilir (26.06: 13:45 ve 16:46), o sabahın hareketi bu belgeden bilinmez.
+    Biri tutmazsa (hareketli belge, arada iş günü, iş gününde gün içi an, anı bilinmeyen belge) dokunulmaz: bugünkü gibi "yanlış gün", insana
+    düşer. 🔴 Eylül 2026 toplu koşusu: Tuğçe 21.09'dan itibaren günün klasörüne ertesi sabahın cetvelini (22/09 08:00 → 21.09), 04.09
+    (Cuma) klasörüne Pazar 16:46'nın döviz cetvellerini koyuyor; 17 hesap-gün "yanlış gün" oluyordu. Eylül'de hesaplar hareketsiz (T-Base /
+    SAP kıyası günü ayırt etmiyor); Haziran'da TL hesabı 17.06'da hareket gördü ve 18.06 klasöründeki 19/06 08:01 cetvelinin kapanışı
+    18.06'nın T-Base / SAP kapanışına eşit, 16.06'nınkinden farklı çıktı (kıyas yalnız bellekte; değer yazılmadı)."""
+    if not e.bakiye_ani or not gun < e.tarih or e.hareketler or e.acilis is None or e.acilis != e.kapanis:
+        return e
+    kume = set(tatiller)
+    if any(is_gunu_mu(gun + timedelta(days=k), kume) for k in range(1, (e.tarih - gun).days)):
+        return e
+    if is_gunu_mu(e.tarih, kume) and e.bakiye_ani != "gun_basi":
+        return e
+    return replace(e, tarih=gun)
 
 
 def onceki_kapanis(e: Ekstre, gecmis: Iterable[KapanisBilgisi]) -> tuple[date, Decimal, str] | OncekiBelirsiz | None:
     """Aynı IBAN'ın bu ekstreden önceki en yeni günü, o günün kapanışı ve para birimi. Önceki ekstre hiç yoksa None (ilk gün);
-    o günün kapanışları farklıysa (mükerrer belge) OncekiBelirsiz — ilk günden ayrı tutulur, tahmin edilmez (T-65)."""
-    onceler = [o for o in gecmis if o.iban == e.iban and o.tarih < e.tarih]
+    o günün kapanışları farklıysa (mükerrer belge) OncekiBelirsiz — ilk günden ayrı tutulur, tahmin edilmez (T-65).
+    Dönem ekstresinde (ay sonu, T-115) "önceki" dönem BAŞINDAN önceki gündür: 01–30.06 ekstresinin açılışı 31.05'in kapanışıyla
+    karşılaştırılır, ay içindeki bir günle değil."""
+    kesim = e.donem_basi or e.tarih
+    onceler = [o for o in gecmis if o.iban == e.iban and o.tarih < kesim]
     if not onceler:
         return None
     en_yeni = max(o.tarih for o in onceler)
@@ -113,7 +181,25 @@ def onceki_kapanis(e: Ekstre, gecmis: Iterable[KapanisBilgisi]) -> tuple[date, D
     return en_yeni, kapanis, para_birimi
 
 
+def hareketsiz_bakiye(e: Ekstre, gecmis: Iterable[KapanisBilgisi]) -> Ekstre:
+    """Hareketsiz, bakiyesiz belgenin (bakiye_kaynagi "hareketsiz_belge", T-118) bakiyesi — Tuğçe 02.10: "ilgili gün için mutlaka bakiye
+    var: ya geçmiş günün aynısı ya da 0"; ürün sahibi 02.10: "dünkü bakiye, yoksa 0". Aynı hesabın önceki günkü kapanışı (hareket yoksa bakiye
+    değişmemiştir) → "onceki_gun" (tarihi yanında); önceki ekstre hiç yoksa 0 → "sifir". Açılış = kapanış: hareket ve süreklilik denetimi
+    olağan yoldan tutar. Çözülmez (belge çözülmemiş kalır → doğrulamada OKUNAMADI, tahmin yok): hesap bağlanmamış (IBAN yok), önceki gün
+    belirsiz (mükerrer belge) ya da para birimi farklı. Görünürlük: sonuç nedeninde "hareketsiz gün kuralı" (karsilastirma._sonuc)."""
+    if e.bakiye_kaynagi != "hareketsiz_belge" or not e.iban:
+        return e
+    onceki = onceki_kapanis(e, gecmis)
+    if onceki is None:
+        # 🔴 Gerçek 31.08 (kutu, 02.10 gece): Decimal(0) iki ondalıksız kaydediliyor, veritabanının `tutar` alanı (scale = 2) reddediyor, çalıştırma 500 veriyordu
+        return replace(e, acilis=Decimal("0.00"), kapanis=Decimal("0.00"), bakiye_kaynagi="sifir")
+    if isinstance(onceki, OncekiBelirsiz) or onceki[2] != e.para_birimi:
+        return e
+    return replace(e, acilis=onceki[1], kapanis=onceki[1], bakiye_kaynagi="onceki_gun", bakiye_kaynagi_tarihi=onceki[0])
+
+
 def dogrulanmis(ekstreler: list[tuple[str, Ekstre]], gecmis: Iterable[KapanisBilgisi], tatiller: Iterable[date] = ()) -> list[GunBelgesi]:
     """Günün ekstrelerini, çalıştırma anında elde olan geçmişe göre doğrular (`tatiller`: süreklilikte boşluk sayılmayan günler, T-38)."""
     gecmis = list(gecmis)
+    ekstreler = [(ad, hareketsiz_bakiye(e, gecmis)) for ad, e in ekstreler]  # T-118: önce bakiye çözülür, sonra doğrulanır
     return [GunBelgesi(ad, e, dogrula(e, onceki_kapanis(e, gecmis), tatiller)) for ad, e in ekstreler]

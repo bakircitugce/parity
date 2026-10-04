@@ -31,7 +31,7 @@ from datetime import date, datetime, timedelta
 from decimal import Decimal
 
 from .. import iban, para
-from .ekstre import Ekstre, Hareket, Kaynak, bakiye_zincirini_denetle
+from .ekstre import Ekstre, Hareket, Kaynak, bakiye_zincirini_denetle, donem_cozumu
 from .tablo import OkumaHatasi, bos_mu, etiket_yazimi, metin, tarih_hucresi, tutar_bicimi_sec, tutar_hucresi
 
 AD, SURUM = "isbankasi_hesap_ozeti", 1
@@ -73,16 +73,19 @@ def _celiski_var_mi(tekrarlar: dict[str, list[tuple[Kaynak, object]]]) -> None:
             raise OkumaHatasi("deger", f"'{_GORUNEN[alan]}' belgede birden çok kez ve farklı (satır {satirlar}): " + ", ".join(sorted(degerler)))
 
 
-def _donem_gunu(yazi: str) -> date:
-    """Dönemin ait olduğu gün: aynı gün içindeki dönem o gün; sabah başlayıp ertesi sabah daha erken saatte biten dönem
-    (bankanın 08:00–07:59 günü) başladığı gün; başka her aralık OKUNAMADI (tahmin yok)."""
+def _donem_gunu(yazi: str) -> tuple[date, date | None]:
+    """(gün, dönem başı): aynı gün içindeki dönem o gün; sabah başlayıp ertesi sabah daha erken saatte biten dönem (bankanın
+    08:00–07:59 günü) başladığı gün; iki günden uzun dönem ay sonu ekstresidir (01.05 00:00 – 31.05 23:59, T-115) → dönemin son günü
+    ve dönem başı (ekstre.donem_cozumu). 24 saatten uzun ama iki günü geçmeyen aralık OKUNAMADI (tahmin yok)."""
     e = _DONEM.search(yazi)
     if not e:
         raise OkumaHatasi("tarih", f"dönem okunamadı: '{yazi[:60]}' (beklenen 'Tarih Aralığı: 05.08.2026 08:00-06.08.2026 07:59')")
     bas, son = tarih_hucresi(e.group(1)), tarih_hucresi(e.group(4))
     bas_saat, son_saat = (int(e.group(2)), int(e.group(3))), (int(e.group(5)), int(e.group(6)))
     if son == bas or (son == bas + timedelta(days=1) and son_saat < bas_saat):
-        return bas
+        return bas, None
+    if son >= bas + timedelta(days=2):
+        return donem_cozumu(bas, son)
     raise OkumaHatasi("tarih", f"dönem birden çok günü kapsıyor ({e.group(1)} {e.group(2)}:{e.group(3)} – {e.group(4)} "
                                f"{e.group(5)}:{e.group(6)}); ekstrenin hangi güne ait olduğu tahmin edilmez")
 
@@ -191,7 +194,7 @@ class IsBankasiHesapOzeti:
             hesap = iban.dogrula(metin(etiket["iban"][1]))
         except iban.IbanHatasi as hata:
             raise OkumaHatasi("deger", f"IBAN okunamadı ({hata.kod})") from None
-        tarih = _donem_gunu(metin(etiket["donem"][1]))
+        tarih, donem_basi = _donem_gunu(metin(etiket["donem"][1]))
         hareketler = _hareketler(hareket_satirlari, kolonlar, bicim)
         kaynaklar = {"iban": etiket["iban"][0], "tarih": etiket["donem"][0], "para_birimi": kapanis_kaynak, "kapanis": kapanis_kaynak}
         if hareketler:
@@ -201,7 +204,7 @@ class IsBankasiHesapOzeti:
             acilis = kapanis  # dönemde hareket yok: belge açılışın kapanışa eşit olduğunu söyler
         return [Ekstre(
             okuyucu=f"{AD}/{SURUM}", banka=BANKA, iban=hesap, tarih=tarih, para_birimi=para_birimi, acilis=acilis, kapanis=kapanis,
-            hareketler=tuple(hareketler), banka_borc_toplami=None, banka_alacak_toplami=None, kaynaklar=kaynaklar,
+            hareketler=tuple(hareketler), banka_borc_toplami=None, banka_alacak_toplami=None, kaynaklar=kaynaklar, donem_basi=donem_basi,
         )]
 
 

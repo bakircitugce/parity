@@ -1,16 +1,19 @@
 """
-T-Base raporu okuyucusu (T-11, T-30) — her satırdan şirket, banka, şube, IBAN, tarih, para birimi, SAP kapanış, T-Base kapanış.
+T-Base raporu okuyucusu (T-11, T-30, T-116) — her satırdan şirket, banka, şube, IBAN, tarih, para birimi, SAP kapanış, T-Base
+kapanış ve varsa SAP açılış, T-Base açılış (Begin Amount).
 
 İki düzen okunur (sürümlü okuyucu; eski örnekler ve kanıt paketleri yeniden üretilebilsin):
-- **Düz düzen:** tek başlık satırı (Company · Bank · IBAN · Currency · Date · SAP End Amount · T-Base End Amount). Kolonlar
-  ADLARINDAN bulunur, sırası değişse de okunur, fazla kolon yok sayılır.
+- **Düz düzen:** tek başlık satırı (Company · Bank · IBAN · Currency · Date · SAP End Amount · T-Base End Amount; isteğe bağlı
+  SAP Begin Amount · T-Base Begin Amount). Kolonlar ADLARINDAN bulunur, sırası değişse de okunur, fazla kolon yok sayılır.
 - **T-Base "Export to Excel" düzeni (gerçek, docs/gercek-akis.md):** grup satırı (Bank Info · TBASE · SAP · BANK), altında
   kolon satırı `# | Bank | Branch | Currency | Account No | SAP Account No | Begin Amount | End Amount | Begin Amount |
-  End Amount | Comment | Bank Amounts`. "End Amount" iki kez geçer: hangisinin T-Base, hangisinin SAP olduğu ÜSTÜNDEKİ grup
-  başlığından bulunur (sırayla değil). Bütün hücreler metin ("184,207.35", "-4,317.83", "TL", IBAN boşluklu); "TL" → TRY.
-  Şirket ve tarih kolonu YOKTUR: tarih dosya adının başındaki ggaayyyy'den (05082026…) ya da raporun yüklendiği günden
-  alınır; ikisi de varsa ve uyuşmuyorsa açık hata (yanlış güne yüklenmiş rapor sessizce kabul edilmez); ikisi de yoksa açık
-  hata. Şirket ayrımı hesap listesinden (T-36).
+  End Amount | Comment | Bank Amounts`. "End Amount" da "Begin Amount" da iki kez geçer: hangisinin T-Base, hangisinin SAP
+  olduğu ÜSTÜNDEKİ grup başlığından bulunur (sırayla değil). Bütün hücreler metin ("184,207.35", "-4,317.83", "TL", IBAN
+  boşluklu); "TL" → TRY. Şirket ve tarih kolonu YOKTUR: tarih dosya adının başındaki ggaayyyy'den (05082026…) ya da raporun
+  yüklendiği günden alınır; ikisi de varsa ve uyuşmuyorsa açık hata (yanlış güne yüklenmiş rapor sessizce kabul edilmez); ikisi
+  de yoksa açık hata. Şirket ayrımı hesap listesinden (T-36).
+- Açılış (Begin Amount) tutarları isteğe bağlıdır (T-116: standart Excel'in "Daily Transactions" sayfasındaki TBASE Begin /
+  SAP Begin sütunları buradan dolar): kolon yoksa None, rapor yine okunur; açılış karşılaştırmaya girmez.
 - Boş bakiye hücresi None'dur (BAKİYE BOŞ); sıfır sayılmaz. Metin tutarların yazımı (TR/EN) belgenin tek anlamlı
   değerlerinden bulunur; bulunamazsa belirsiz değerler satır hatası olur, tahmin edilmez.
 - Okunamayan satır (bozuk IBAN, tarih, tutar) raporun tamamını düşürmez: satır numarası ve nedeniyle `hatalar`a yazılır.
@@ -39,9 +42,13 @@ KOLONLAR = {
     "para_birimi": {"currency", "ccy", "cur", "parabirimi", "döviz", "doviz"},
     "sap": {"sapendamount", "sapend", "sapkapanis", "sapkapanış"},
     "tbase": {"tbaseendamount", "tbaseend", "tbasekapanis", "tbasekapanış"},
+    "sap_acilis": {"sapbeginamount", "sapbegin", "sapacilis", "sapaçılış"},  # T-116: isteğe bağlı açılışlar
+    "tbase_acilis": {"tbasebeginamount", "tbasebegin", "tbaseacilis", "tbaseaçılış"},
 }
-ZORUNLU = ("iban", "para_birimi", "sap", "tbase")  # tarih: kolon yoksa dosya adından ya da günden
+ZORUNLU = ("iban", "para_birimi", "sap", "tbase")  # tarih: kolon yoksa dosya adından ya da günden; açılışlar isteğe bağlı
+_TUTAR_ALANLARI = ("sap", "tbase", "sap_acilis", "tbase_acilis")  # dışa aktarım düzeninde grup başlığından çözülen alanlar
 _GRUP_ADLARI = {"tbase": "tbase", "sap": "sap"}
+_GRUP_KOLONLARI = {"endamount": "", "beginamount": "_acilis"}  # grup adı + ek → alan: tbase · sap · tbase_acilis · sap_acilis
 _AD_TARIHI = re.compile(r"^(\d{2})(\d{2})(\d{4})\b")  # 05082026 Daily Bank Reconcilation.xls
 
 
@@ -57,6 +64,8 @@ class RaporSatiri:
     tbase: Decimal | None
     sube: str = ""
     sap_hesap_no: str = ""
+    tbase_acilis: Decimal | None = None  # T-116: dökümün Begin Amount'u; kolon ya da hücre yoksa None (sıfır değil)
+    sap_acilis: Decimal | None = None
 
 
 @dataclass(frozen=True)
@@ -88,7 +97,8 @@ def _duz_baslik(satir: list[object]) -> dict[str, tuple[int, ...]]:
 
 
 def _disa_aktarim_basligi(satirlar: list[list[object]]) -> tuple[int, dict[str, tuple[int, ...]]] | None:
-    """T-Base dışa aktarım düzeni: "End Amount" iki kez geçen kolon satırı + üstünde TBASE ve SAP grup satırı."""
+    """T-Base dışa aktarım düzeni: "End Amount" iki kez geçen kolon satırı + üstünde TBASE ve SAP grup satırı.
+    "End Amount" gibi "Begin Amount" da üstteki gruba göre çözülür (tbase_acilis / sap_acilis); açılış kolonu yoksa alan yok."""
     for sira in range(1, min(len(satirlar), _BASLIK_ARAMA)):
         adlar = [_kolon_adi(d) for d in satirlar[sira]]
         if adlar.count("endamount") < 2:
@@ -100,12 +110,15 @@ def _disa_aktarim_basligi(satirlar: list[list[object]]) -> tuple[int, dict[str, 
                 break
         else:
             continue
-        yerler = {alan: yer for alan, yer in _duz_baslik(satirlar[sira]).items() if alan not in ("sap", "tbase")}
+        yerler = {alan: yer for alan, yer in _duz_baslik(satirlar[sira]).items() if alan not in _TUTAR_ALANLARI}
         for kolon, ad in enumerate(adlar):
-            if ad == "endamount":
-                grup = max((g for g in gruplar if g <= kolon), default=None)
-                if grup is not None:
-                    yerler[gruplar[grup]] = yerler.get(gruplar[grup], ()) + (kolon,)
+            ek = _GRUP_KOLONLARI.get(ad)
+            if ek is None:
+                continue
+            grup = max((g for g in gruplar if g <= kolon), default=None)
+            if grup is not None:
+                alan = gruplar[grup] + ek
+                yerler[alan] = yerler.get(alan, ()) + (kolon,)
         if all(alan in yerler for alan in ZORUNLU):
             return sira, yerler
     return None
@@ -169,7 +182,8 @@ def _satir_oku(satir: list[object], yerler: dict[str, tuple[int, ...]], satir_no
     tutar = lambda h: tutar_hucresi(h, tutar_bicimi)  # noqa: E731
     return RaporSatiri(satir_no, _tek(satir, yerler, "sirket", metin), _tek(satir, yerler, "banka", metin), hesap, tarih,
                        para_birimi, _tek(satir, yerler, "sap", tutar), _tek(satir, yerler, "tbase", tutar),
-                       sube=_tek(satir, yerler, "sube", metin), sap_hesap_no=_tek(satir, yerler, "sap_hesap_no", metin))
+                       sube=_tek(satir, yerler, "sube", metin), sap_hesap_no=_tek(satir, yerler, "sap_hesap_no", metin),
+                       tbase_acilis=_tek(satir, yerler, "tbase_acilis", tutar), sap_acilis=_tek(satir, yerler, "sap_acilis", tutar))
 
 
 def addan_tarih(ad: str) -> date | None:
@@ -199,7 +213,7 @@ def oku(icerik: bytes, bicim: str, *, ad: str = "", gun: date | None = None) -> 
     baslik, yerler = basliklari_bul(satirlar)
     varsayilan = None if "tarih" in yerler else baglam_tarihi(ad, gun)
     govde = [(sira + 1, s) for sira, s in enumerate(satirlar) if sira > baslik and not all(bos_mu(h) for h in s)]
-    tutar_bicimi = tutar_bicimi_sec(h for _, s in govde for alan in ("sap", "tbase") for h in _hucreler(s, yerler, alan))
+    tutar_bicimi = tutar_bicimi_sec(h for _, s in govde for alan in _TUTAR_ALANLARI for h in _hucreler(s, yerler, alan))
     okunan: list[RaporSatiri] = []
     hatalar: list[SatirHatasi] = []
     for satir_no, satir in govde:

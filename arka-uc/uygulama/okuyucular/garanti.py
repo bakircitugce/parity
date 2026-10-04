@@ -25,7 +25,7 @@ from decimal import Decimal
 
 from .. import iban, para
 from ..eslesme import normalle
-from .ekstre import Ekstre, Hareket, Kaynak, bakiye_zincirini_denetle, donem_gunu
+from .ekstre import Ekstre, Hareket, Kaynak, bakiye_zincirini_denetle, donem_cozumu
 from .tablo import OkumaHatasi, bos_mu, etiket_yazimi, metin, tarih_hucresi, tutar_bicimi_sec, tutar_hucresi
 
 AD, SURUM = "garanti_eposta_govdesi", 1
@@ -61,12 +61,10 @@ def _baslik(satirlar: list[list[object]]) -> tuple[int, dict[str, int]] | None:
     return None
 
 
-def _donem_gunu(e: re.Match[str]) -> date:
-    bas, son = tarih_hucresi(e.group(1)), tarih_hucresi(e.group(2))
-    gun = donem_gunu(bas, son)  # bankanın günü: ertesi sabah gönderilen belge dönemin başladığı güne; hafta sonuna uzanan dönem de (T-52)
-    if gun is None:
-        raise OkumaHatasi("tarih", f"dönem birden çok günü kapsıyor ({e.group(1)} – {e.group(2)}); ekstrenin hangi güne ait olduğu tahmin edilmez")
-    return gun
+def _donem_gunu(e: re.Match[str]) -> tuple[date, date | None]:
+    """(gün, dönem başı): bankanın günü — ertesi sabah gönderilen belge dönemin başladığı güne; hafta sonuna uzanan dönem de (T-52);
+    ay boyu dönem son gününe (T-115)."""
+    return donem_cozumu(tarih_hucresi(e.group(1)), tarih_hucresi(e.group(2)))
 
 
 def _hareket_satirlari(satirlar: list[list[object]], baslik: int) -> list[tuple[int, list[object]]]:
@@ -141,12 +139,13 @@ class GarantiEpostaGovdesi:
                 raise OkumaHatasi("deger", f"IBAN okunamadı ({hata.kod})") from None
         ilk, son = hareketler[0], hareketler[-1]
         acilis = ilk.bakiye - ilk.tutar  # type: ignore[operator]  # bakiye zorunlu (yukarıda)
+        tarih, donem_basi = _donem_gunu(donem[1])
         return [Ekstre(
-            okuyucu=f"{AD}/{SURUM}", banka=BANKA, iban=hesap, tarih=_donem_gunu(donem[1]), para_birimi=para_birimi, acilis=acilis,
+            okuyucu=f"{AD}/{SURUM}", banka=BANKA, iban=hesap, tarih=tarih, para_birimi=para_birimi, acilis=acilis,
             kapanis=son.bakiye, hareketler=tuple(hareketler), banka_borc_toplami=None, banka_alacak_toplami=None,  # type: ignore[arg-type]
             kaynaklar={"iban": iban_yeri[0], "tarih": donem[0], "para_birimi": para_birimi_yeri[0],
                        "kapanis": Kaynak(son.kaynak.satir, kolonlar["bakiye"] + 1), "acilis": Kaynak(ilk.kaynak.satir, kolonlar["bakiye"] + 1)},
-            hesap_no=hesap_no,
+            hesap_no=hesap_no, donem_basi=donem_basi,
         )]
 
 

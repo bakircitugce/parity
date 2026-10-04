@@ -7,20 +7,22 @@ engellenmez; düzeltme için gün yeniden çalıştırılırsa onlar olağan kur
 gövdesinden (aySonuAcikHesap) alır, kendisi saymaz ("denk = ok" varsayımı ekrana kopyalanmasın).
 
 Tuğçe'nin 6 cevabı gelmedi; üç varsayım üç ayrı fonksiyonda durur, cevap gelince o fonksiyon değişir:
-  1 ay sonu günü = ayın son iş günü                        → takvim.ay_sonu_gunu
+  1 ay sonu günü = takvimin son günü, hafta sonu / tatil olsa da → takvim.ay_sonu_gunu (Tuğçe 30.09 cevapladı — T-105 uygulandı)
   2 denk = motorun sonucu 'ok'; açıklamalı fark denk değil   → denk_mi
   3 önceki günler yalnız görünür; kapanışta bakılmaz         → kapanista_bakilan_gunler (değişirse kart ve ekran tablosu da)
+"Açık hesap" = denk olmayan ve istisna olmayan hesap (acik_hesap_mi; T-114 istisnaları: listede işaretli hesap, sıfır bakiyeli hesap).
 Aynı karar başka yerde ikinci kez yazılmaz: kural, gün gövdesi ve ay sonu kartı (ay_karti.py) bunları çağırır.
 Bilerek ayrı: takvimdeki ok / incelenecek sayıları motorun ham sonucudur (sayilar['ok']); "denk" yalnız kartta ve kuralda.
 Kural etkin hesaplara bakar (motor yalnız etkin hesapları karşılaştırır): açık hesap kapatılınca gün yeniden hesaplanır ve
 kapanabilir — açık soru (önerilen 7. soru), Tuğçe ve ürün sahibi karar verene kadar böyle.
-Ay sonu GÜNCEL tatil listesiyle bulunur: liste değişirse ay sonu kayar; kapanmış günler yeniden değerlendirilmez.
+Ay sonu günü takvimden bulunur (T-105): tatil listesi onu kaydırmaz; kapanmış günler yeniden değerlendirilmez.
 """
 
 from __future__ import annotations
 
 from collections.abc import Iterable
 from datetime import date
+from decimal import Decimal
 
 import psycopg
 
@@ -30,13 +32,27 @@ from .gun import Gun
 from .gun_durumu import gecerli_calisma
 
 
+def acik_hesap_mi(sonuc: str, tbase: Decimal | None, sap: Decimal | None, banka: Decimal | None, ay_sonu_istisnasi: bool) -> bool:
+    """Ay sonu kapanışında hesap "açık" mı: denk değil VE istisna değil. İstisnalar (T-114; Tuğçe 30.09.2026, 30.06'yı kendi
+    bilgisayarında denerken 11 açık hesapla gün kapanmadı): (1) listede "ay sonu istisnası" işaretli hesap (payroll gibi ekstresi
+    gelmeyen hesap); (2) sıfır bakiyeli hesap — T-Base ve SAP kapanışı 0,00 ve güvenilir ekstrenin kapanışı 0,00 YA DA hiç ekstre
+    gelmemiş (sonuç 'ekstre_yok'; hareketsiz sıfır hesabın ekstresi gelmez, bu kapanışı engellemez). Banka kapanışının boş olması tek
+    başına "ekstre yok" demek DEĞİL: motor okunamadı / mükerrer belge / yanlış gün sonuçlarında da güvenilmeyen kapanışı boş yazar
+    (karsilastirma._sonuc) — o hesaplar sıfır defterde de AÇIK kalır, insan bakar (fail-closed; denetim 02.10). T-Base ya da SAP'ta
+    satırı/değeri olmayan hesap da sıfır sayılmaz: açık kalır."""
+    if denk_mi(sonuc) or ay_sonu_istisnasi:
+        return False
+    sifir_bakiye = tbase is not None and sap is not None and tbase == 0 and sap == 0 and (banka == 0 or (banka is None and sonuc == "ekstre_yok"))
+    return not sifir_bakiye
+
+
 def denk_mi(sonuc: str) -> bool:
     """Denk = motorun sonucu 'ok' (T-87 varsayım 2) — Tuğçe 29.09 20:06 DOĞRULADI: "açıklamalı fark asla kabul edilmiyor, birebir
     tutmalı". Dikkat: 'ok' çalıştırmanın kendi toleransıyla çıkar (ayar `tolerans`, varsayılan
     0,00 = kuruşu kuruşuna); yönetici toleransı büyütürse küçük fark da 'ok' sayılır. İlk gün notlu OK (T-65) da 'ok'tur.
     Açıklama bilgisi gerekirse imza satıra genişler (fark_incelemesi) ve iki çağıran (ay_sonu_acik_hesaplari, ay_karti) satırı verir.
-    Varsayım ekran metinlerine de yazılı ("OK olmadan kapanmaz"): cevap değişirse arayuz/src/i18n/ay.tr.ts başındaki listedeki
-    anahtarlar (ve İngilizceleri) de değişir; 409 mesajı (ay_sonu_kapanisini_denetle) da."""
+    Ekran metinleri "açık hesap varken kapanmaz" der (açık = denk değil ve istisna değil, T-114): cevap değişirse arayuz/src/i18n/ay.tr.ts
+    başındaki listedeki anahtarlar (ve İngilizceleri) de değişir; 409 mesajı (ay_sonu_kapanisini_denetle) da."""
     return sonuc == "ok"
 
 
@@ -49,23 +65,30 @@ def kapanista_bakilan_gunler(ay_sonu: Gun, tatiller: Iterable[date]) -> list[Gun
     return [ay_sonu]
 
 
+def acik_hesap_sayisi(bag: psycopg.Connection, calisma: int) -> int:
+    """Bir çalıştırmanın AÇIK (acik_hesap_mi: denk olmayan ve istisna olmayan) hesap sayısı. Ay sonu kuralı (aşağıda) ve takvim
+    hücresinin rengi (T-127, gun_rengi.py) bunu sayar: "açık hesap" iki yerde iki ayrı tanımla yaşamasın."""
+    sonuclar = bag.execute("SELECT m.sonuc, m.tbase_kapanis, m.sap_kapanis, m.banka_kapanis, h.ay_sonu_istisnasi FROM mutabakat m "
+                           "JOIN hesap h ON h.id = m.hesap_id WHERE m.calisma_id = %s", (calisma,)).fetchall()
+    return sum(1 for satir in sonuclar if acik_hesap_mi(*satir))
+
+
 def ay_sonu_acik_hesaplari(bag: psycopg.Connection, gun: Gun, tatiller: Iterable[date]) -> int | None:
-    """Kapanışta bakılan günlerin geçerli çalıştırmalarında denk olmayan hesap sayısı. Günlerden birinin geçerli çalıştırması
-    yoksa None: sayı bilinmiyor (çağıran bunu "kapanamaz" sayar, fail-closed)."""
+    """Kapanışta bakılan günlerin geçerli çalıştırmalarında AÇIK (denk olmayan ve istisna olmayan, acik_hesap_mi) hesap sayısı.
+    Günlerden birinin geçerli çalıştırması yoksa None: sayı bilinmiyor (çağıran bunu "kapanamaz" sayar, fail-closed)."""
     acik = 0
     for bakilan in kapanista_bakilan_gunler(gun, tatiller):
         calisma = gecerli_calisma(bag, bakilan)
         if calisma is None:
             return None
-        sonuclar = bag.execute("SELECT sonuc FROM mutabakat WHERE calisma_id = %s", (calisma,)).fetchall()
-        acik += sum(1 for (sonuc,) in sonuclar if not denk_mi(sonuc))
+        acik += acik_hesap_sayisi(bag, calisma)
     return acik
 
 
 def ay_sonu_durumu(acik: int | None, kapali: bool) -> str:
     """Ay sonu kartının durumu. acik: denk olmayan hesap sayısı, None = geçerli çalıştırma yok (henüz gelmemiş ay sonu da).
-    Açık hesap varken gün kapalı olabilir (kural gelmeden önce kapanmış ya da tatil değişince ay sonu kaymış): durum yine
-    'acik'tır, "tamam" sanılmaz; kart ayrıca "kapanmış" der."""
+    Açık hesap varken gün kapalı olabilir (kural gelmeden önce kapanmış ya da kapanıştaki istisna işareti sonradan kalkmış):
+    durum yine 'acik'tır, "tamam" sanılmaz; kart ayrıca "kapanmış" der."""
     if acik is None:
         return "karsilastirilmadi"
     if acik > 0:
@@ -91,9 +114,9 @@ def ay_sonu_kapanisini_denetle(bag: psycopg.Connection, gun: Gun) -> None:
     acik = ay_sonu_acik_hesaplari(bag, gun, tatiller)
     if acik is None:
         raise UygulamaHatasi(409, "ay_sonu_acik_hesap",
-                             f"{gun.tarih:%d.%m.%Y} ay sonu günü: karşılaştırması olmayan gün var; ay sonu günü bütün hesaplar OK olmadan kapanamaz",
+                             f"{gun.tarih:%d.%m.%Y} ay sonu günü: karşılaştırması olmayan gün var; açık hesap sayısı bilinmiyor, ay sonu günü kapanamaz",
                              acikHesap=None, aySonuGunu=gun.tarih.isoformat())
     if acik > 0:
         raise UygulamaHatasi(409, "ay_sonu_acik_hesap",
-                             f"{gun.tarih:%d.%m.%Y} ay sonu günü: {acik} hesap OK değil; ay sonu günü bütün hesaplar OK olmadan kapanamaz",
+                             f"{gun.tarih:%d.%m.%Y} ay sonu günü: {acik} açık hesap; ay sonu günü açık hesap varken kapanamaz",
                              acikHesap=acik, aySonuGunu=gun.tarih.isoformat())

@@ -1,106 +1,65 @@
 """
 Akbank "Ticari Mevduat Hesap Özeti / Commercial Deposit Account Statement" PDF okuyucusu (T-53) — şirket başına günlük PDF,
 ÇOK HESAPLI (2–5 sayfa). Metin katmanı kodlu bitmap yazı tipidir (Type3, ToUnicode yok): metin çıkmaz, belge GÖRÜNTÜDEN okunur (ocr.py).
-Gerçek örnek: 05.08.2026, 5 sayfa, 139 hareket satırı (depoda değil).
+Gerçek örnek: 05.08.2026, 5 sayfa, 139 hareket satırı (depoda değil). Alan okuyucuları (tarih, para birimi, IBAN, sütun, sayı, hareket)
+akbank_alanlar.py'de; burada belgenin akışı ve hesap başına sonuç.
 
 Yapı (OCR satırları): "Tarih/Date: 05.08.2026" (belgenin günü; Period: Günlük — bütün hareketler o gündür), sonra hesap blokları:
 "Şube Adı-Kodu: … / Döviz Türü: TL …" (yeni hesap; para birimi), "Hesap No: …", "IBAN No: TR.. .... …", sütun başlığı "Tarih/Date
 Valör/V. Date Tutar/Amount Bakiye/Balance Açıklama/Description", "###,###.## Devr. Bakiye/Balance Forward" (açılış), hareket satırları
 "gg.aa.yyyy gg.aa.yyyy ±tutar bakiye açıklama" (İngilizce yazım: 1,234,567.89), sayfa geçişinde "… Hesap No-Döviz Türü: …-TL IBAN No: …"
 (aynı hesabın devamı). Yasal metin, adres, parantezli İngilizce etiketler, altlık atlanır.
-- Sayılar SÜTUNDAN okunur: başlık sözcüklerinin x'leri ayraçtır, sağa hizalı sayının sağ kenarı hangi aralıktaysa o sütun; OCR'nin
-  böldüğü parçalar birleştirilir; yazım tutmuyorsa hücre rakam beyaz listesiyle yeniden okunur; yine tutmuyorsa OKUNAMADI.
 - Her hesap ayrı Ekstre: açılış Devr. Bakiye, kapanış son satırın bakiyesi (hareketsiz hesapta açılış), bakiye zinciri açılıştan
-  denetlenir (OCR hatası zinciri koparır → OKUNAMADI, sessiz yanlış okuma yok). Satır tarihi belge tarihinden farklıysa OKUNAMADI
-  (günlük belge; farklılık OCR hatasıdır). IBAN sağlaması tutmazsa hücre yeniden okunur, yine tutmazsa OKUNAMADI.
-- Bir hesap bloğu okunamazsa belgenin tamamı OKUNAMADI (kısmi sonuç sözleşmesi yok — Açık: hesap başına kısmi sonuç).
+  denetlenir (OCR hatası zinciri koparır → o hesap OKUNAMADI, sessiz yanlış okuma yok).
+- HESAP BAŞINA KISMİ SONUÇ (T-122): bir hesabın bir satırı okunamazsa yalnız O hesap düşer — ötekiler ekstre olur, okunamayan hesap
+  `KismiHata` (IBAN ya da hesap no, satır, kod, neden) ile günün uyarısına gider ("hesap_okunamadi"). Düşen hesabın kalan satırları
+  okunmaz; yalnız kimliği (Hesap No, IBAN) toplanır ki uyarı "hangi hesap" diyebilsin. 🔴 T-53 açığı, T-117'de gerçek belgede yine
+  görüldü: 7 hesaplık PDF'te bir hücre okunamayınca 7 hesap birden OKUNAMADI oluyordu. Belge düzeyindeki hata (tarih satırı yok,
+  hesap bloğu yok, devam başlığı açık hesapsız) yine belgenin tamamını düşürür; hiçbir hesap okunamadıysa da belge OKUNAMADI
+  (ekstre.sonuclastir; okuyucu doğrudan çağrılsa da aynı hata).
 - Kaynak: satır = sayfadaki OCR satırı, sütun = sayfa. Banka ipucu "AKBANK". Bankanın toplamları belgede yok.
 """
 
 from __future__ import annotations
 
-import re
 from dataclasses import dataclass, field
 from datetime import date
 from decimal import Decimal
 
-from .. import iban, para
+from . import akbank_alanlar as alanlar
 from . import ocr
-from .ekstre import Ekstre, Hareket, Kaynak, bakiye_zincirini_denetle
+from .ekstre import Ekstre, Kaynak, KismiHata, OkumaSonucu, bakiye_zincirini_denetle, sonuclastir
 from .pdf_metin import duz_yazi
 from .tablo import OkumaHatasi
 
 AD, SURUM = "akbank_ocr", 1
 BANKA, BANKA_KODU = "Akbank", "AKBANK"
 _BASLIK = "ticari mevduat hesap ozeti"
-_TARIH = re.compile(r"^(\d{2})\.(\d{2})\.(\d{4})$")
-_TUTAR = re.compile(r"^[+-]?\d{1,3}(?:,\d{3})*\.\d{2}$")
-_GEVSEK_TARIH = re.compile(r"^[\dOoSsIl]{2}[.,][\dOoSsIl]{2}[.,]\d{4}$")
-_IBAN_PARCA = re.compile(r"^(?:TR\d{2}|\d{4}|\d{2})$")
-
-
-def _tarih(yazi: str) -> date:
-    e = _TARIH.fullmatch(yazi)
-    if e:
-        try:
-            return date(int(e.group(3)), int(e.group(2)), int(e.group(1)))
-        except ValueError:
-            pass
-    raise OkumaHatasi("tarih", f"tarih okunamadı: '{yazi[:20]}' (beklenen 05.08.2026)")
-
-
-def _tutar(yazi: str) -> Decimal:
-    deger = ocr.tutar_dene(yazi, _TUTAR, "en")
-    if deger is None:
-        raise OkumaHatasi("tutar", f"tutar okunamadı: '{yazi[:20]}' (beklenen 1,234,567.89)")
-    return deger
-
-
-def _kaynak(s: ocr.OcrSatir) -> Kaynak:
-    return Kaynak(s.no, s.sayfa)
-
-
-@dataclass
-class _Sutunlar:
-    """Başlık sözcüklerinin (sol, sağ) kenarları. Sayılar başlığın SAĞ kenarına hizalıdır: hücrenin sözcükleri sağ kenarı o başlığın sağ
-    kenarına yakın olanlardır (ocr.sutun_sozcukleri) — sütunlar arasındaki gürültü ve başlığın soluna taşan geniş sayı sorun olmaz (T-52)."""
-
-    tarih: tuple[int, int]
-    valor: tuple[int, int]
-    tutar: tuple[int, int]
-    bakiye: tuple[int, int]
-    aciklama: tuple[int, int]
-
-    def sag(self, ad: str) -> int:
-        return getattr(self, ad)[1]
-
-
-def _sutunlar(satir: ocr.OcrSatir) -> _Sutunlar | None:
-    x: dict[str, tuple[int, int]] = {}
-    for w in satir.sozcukler:
-        m = duz_yazi(w.metin)
-        if m.startswith("tarih") and "tarih" not in x:
-            x["tarih"] = (w.sol, w.sag)
-        elif m.startswith("val") and "valor" not in x:
-            x["valor"] = (w.sol, w.sag)
-        elif m.startswith("tuta") and "tutar" not in x:
-            x["tutar"] = (w.sol, w.sag)
-        elif m.startswith("bakiye") and "bakiye" not in x:
-            x["bakiye"] = (w.sol, w.sag)
-        elif "klama" in m and "aciklama" not in x:
-            x["aciklama"] = (w.sol, w.sag)
-    return _Sutunlar(**x) if {"tarih", "valor", "tutar", "bakiye", "aciklama"} <= set(x) else None
+_TUTAR, _tutar = alanlar.TUTAR, alanlar.tutar  # testler/test_ocr.py bu adlarla kullanıyor (alanlar T-122'de ayrıldı)
 
 
 @dataclass
 class _Hesap:
+    sira: int  # belgedeki hesap bloğu sırası (kimlik okunamadıysa uyarıda "#sıra")
     para_birimi: str
     para_kaynak: Kaynak
+    hesap_no: str = ""
     iban: str = ""
     iban_kaynak: Kaynak | None = None
     acilis: Decimal | None = None
     acilis_kaynak: Kaynak | None = None
-    hareketler: list[Hareket] = field(default_factory=list)
+    hareketler: list = field(default_factory=list)  # type: ignore[type-arg]
+    hata: OkumaHatasi | None = None  # T-122: hesabın ilk okuma hatası; doluysa kalan satırları okunmaz
+
+    def kimlik(self) -> str:
+        return self.iban or self.hesap_no or f"#{self.sira}"
+
+
+def _satirli(hata: OkumaHatasi, s: ocr.OcrSatir) -> OkumaHatasi:
+    """Hatanın satırı bilinmiyorsa hata hangi OCR satırında çıktıysa o (kısmi hatanın "hangi satır"ı)."""
+    if hata.satir is None:
+        hata.satir = s.no
+    return hata
 
 
 class AkbankOcr:
@@ -111,10 +70,10 @@ class AkbankOcr:
         duzler = [duz_yazi(s.metin) for s in satirlar[:40]]
         return any(_BASLIK in d for d in duzler) and any(d.startswith("iban no") for d in duzler)
 
-    def oku(self, goruntuler: list, satirlar: list[ocr.OcrSatir]) -> list[Ekstre]:  # type: ignore[type-arg]
-        belge_tarihi, tarih_kaynak = self._belge_tarihi(satirlar)
+    def oku(self, goruntuler: list, satirlar: list[ocr.OcrSatir]) -> OkumaSonucu:  # type: ignore[type-arg]
+        belge_tarihi, tarih_kaynak = alanlar.belge_tarihi(satirlar)
         hesaplar: list[_Hesap] = []
-        sutunlar: _Sutunlar | None = None
+        sutunlar: alanlar.Sutunlar | None = None
         for s in satirlar:
             duz = duz_yazi(s.metin)
             resim = goruntuler[s.sayfa - 1]
@@ -123,139 +82,91 @@ class AkbankOcr:
                     raise OkumaHatasi("deger", f"sayfa {s.sayfa} satır {s.no}: hesap devam başlığı ama açık hesap yok")
                 continue
             if duz.startswith("sube adi-kodu") and "doviz turu" in duz:  # yeni hesap bloğu
-                hesaplar.append(_Hesap(self._para_birimi(s), _kaynak(s)))
+                hesaplar.append(self._yeni_hesap(len(hesaplar) + 1, s))
                 continue
             if not hesaplar:
                 continue  # belge başlığı, müşteri adı, adres
             hesap = hesaplar[-1]
-            if duz.startswith("iban no"):
-                hesap.iban, hesap.iban_kaynak = self._iban(resim, s), _kaynak(s)
+            if hesap.hata is not None:  # bu hesap okunamadı: satırları okunmaz, yalnız kimliği toplanır (uyarı "hangi hesap" desin)
+                self._kimlik_satiri(resim, s, duz, hesap)
                 continue
-            yeni_sutunlar = _sutunlar(s) if duz.startswith("tarih") else None
-            if yeni_sutunlar:
-                sutunlar = yeni_sutunlar
-                continue
-            if "devr. bakiye" in duz or "balance forward" in duz:
-                if sutunlar is None:
-                    raise OkumaHatasi("baslik", f"sayfa {s.sayfa} satır {s.no}: açılış satırından önce sütun başlığı yok")
-                hesap.acilis, hesap.acilis_kaynak = self._sayi(resim, s, sutunlar, "bakiye", "tutar"), _kaynak(s)
-                continue
-            if self._hareket_gibi(s, sutunlar):
-                if sutunlar is None:
-                    raise OkumaHatasi("baslik", f"sayfa {s.sayfa} satır {s.no}: hareket satırından önce sütun başlığı yok")
-                hareket = self._hareket(resim, s, sutunlar, belge_tarihi, len(hesap.hareketler) + 1)
-                onceki = hesap.hareketler[-1].bakiye if hesap.hareketler else hesap.acilis
-                if onceki is not None and onceki + hareket.tutar != hareket.bakiye:
-                    # OCR yazımı geçerli ama yanlış bir sayı okumuş olabilir (6 → 60): iki hücre görüntüden yeniden okunur; zincir yine
-                    # tutmazsa belge OKUNAMADI (ekstre.bakiye_zincirini_denetle) — tahminle düzeltme yok
-                    hareket = self._hareket(resim, s, sutunlar, belge_tarihi, hareket.sira, zorla=True)
-                hesap.hareketler.append(hareket)
+            try:
+                sutunlar = self._hesap_satiri(resim, s, duz, hesap, sutunlar, belge_tarihi)
+            except OkumaHatasi as hata:  # T-122: yalnız bu hesap düşer, ötekiler devam
+                hesap.hata = _satirli(hata, s)
         if not hesaplar:
             raise OkumaHatasi("deger", "hesap bloğu bulunamadı ('Şube Adı-Kodu … Döviz Türü' satırı yok)")
-        return [self._ekstre(h, belge_tarihi, tarih_kaynak) for h in hesaplar]
-
-    @staticmethod
-    def _belge_tarihi(satirlar: list[ocr.OcrSatir]) -> tuple[date, Kaynak]:
-        for s in satirlar:
-            duz = duz_yazi(s.metin)
-            if duz.startswith("tarih/date:") or duz.startswith("tarih/date :"):
-                sozcukler = [w.metin for w in s.sozcukler if _TARIH.match(w.metin)]
-                if sozcukler:
-                    return _tarih(sozcukler[0]), _kaynak(s)
-        raise OkumaHatasi("tarih", "belgenin tarihi bulunamadı (beklenen 'Tarih/Date: 05.08.2026')")
-
-    @staticmethod
-    def _para_birimi(s: ocr.OcrSatir) -> str:
-        sozcukler = [w.metin for w in s.sozcukler]
-        for i, w in enumerate(sozcukler):
-            if duz_yazi(w).startswith("turu") and i + 1 < len(sozcukler):
+        ekstreler: list[Ekstre] = []
+        kismi: list[KismiHata] = []
+        for h in hesaplar:
+            if h.hata is None:
                 try:
-                    return para.bilinen_para_birimi(sozcukler[i + 1].strip(":"))
-                except para.TutarHatasi as hata:
-                    raise OkumaHatasi("deger", f"sayfa {s.sayfa} satır {s.no}: {hata}") from None
-        raise OkumaHatasi("deger", f"sayfa {s.sayfa} satır {s.no}: para birimi okunamadı ('Döviz Türü: TL' beklenir)")
+                    ekstreler.append(self._ekstre(h, belge_tarihi, tarih_kaynak))
+                    continue
+                except OkumaHatasi as hata:
+                    h.hata = hata
+            kismi.append(KismiHata(h.kimlik(), h.hata.satir, h.hata.kod, str(h.hata)))
+        return sonuclastir(AD, OkumaSonucu(tuple(ekstreler), tuple(kismi)))  # hiç hesap okunamadıysa OkumaHatasi (belge OKUNAMADI)
 
     @staticmethod
-    def _iban(resim, s: ocr.OcrSatir) -> str:  # type: ignore[no-untyped-def]
-        sozcukler = list(s.sozcukler)
-        basla = next((i + 1 for i, w in enumerate(sozcukler) if w.metin.rstrip(":").lower() == "no" or w.metin.lower() == "no:"), None)
-        if basla is None:
-            raise OkumaHatasi("deger", f"sayfa {s.sayfa} satır {s.no}: IBAN satırı çözülemedi")
-        parcalar: list[ocr.Sozcuk] = []
-        for w in sozcukler[basla:]:
-            if _IBAN_PARCA.match(ocr.rakamlastir(w.metin)) or (not parcalar and w.metin.upper().startswith("TR")):
-                parcalar.append(w)
-            else:
-                break
-        yazim = "".join(ocr.rakamlastir(w.metin) for w in parcalar)  # O→0, l→1 gibi karışmalar
+    def _yeni_hesap(sira: int, s: ocr.OcrSatir) -> _Hesap:
+        """Hesap bloğunun ilk satırı: para birimi okunamazsa hesap daha başta düşer (kimliği sonraki satırlardan toplanır)."""
+        hesap = _Hesap(sira, "", alanlar.kaynak(s))
         try:
-            return iban.dogrula(yazim)
-        except iban.IbanHatasi:
+            hesap.para_birimi = alanlar.para_birimi(s)
+        except OkumaHatasi as hata:
+            hesap.hata = _satirli(hata, s)
+        return hesap
+
+    @staticmethod
+    def _kimlik_satiri(resim, s: ocr.OcrSatir, duz: str, hesap: _Hesap) -> None:  # type: ignore[no-untyped-def]
+        """Düşmüş hesabın kimlik satırları (Hesap No, IBAN). Buradaki okuma hatası yutulur: hesabın hatası zaten kayıtlı, kimlik yalnız
+        uyarının 'hangi hesap' kısmı için; okunamazsa "#sıra" yazılır."""
+        try:
+            if duz.startswith("hesap no") and not hesap.hesap_no:
+                hesap.hesap_no = alanlar.hesap_no(s)
+            elif duz.startswith("iban no") and not hesap.iban:
+                hesap.iban = alanlar.iban_oku(resim, s)
+        except OkumaHatasi:
             pass
-        if parcalar:  # OCR bir haneyi bozmuş olabilir: IBAN hücresini yeniden oku
-            yeniden = ocr.hucre_oku(resim, parcalar[0].sol - 4, min(w.ust for w in parcalar), parcalar[-1].sag + 4,
-                                    max(w.ust + w.yuk for w in parcalar), "TR0123456789")
-            try:
-                return iban.dogrula(yeniden)
-            except iban.IbanHatasi as hata:
-                raise OkumaHatasi("deger", f"sayfa {s.sayfa} satır {s.no}: IBAN okunamadı ({hata.kod}; görüntüden iki okuma da tutmadı)") from None
-        raise OkumaHatasi("deger", f"sayfa {s.sayfa} satır {s.no}: IBAN okunamadı")
 
     @staticmethod
-    def _sayi(resim, s: ocr.OcrSatir, sutunlar: _Sutunlar, *sutun_adlari: str, zorla: bool = False) -> Decimal:  # type: ignore[no-untyped-def]
-        """Verilen sütunlardan ilk dolu olanı: önce OCR sözcükleri; yazım tutmuyorsa, çözülemiyorsa ('01,014,…' başa fazladan sıfır) ya da
-        `zorla` ise hücre yeniden okunur; yine olmazsa OKUNAMADI (tahmin yok, hata sunucuya sıçramaz — gerçek Akbank belgesi, T-52)."""
-        for ad in sutun_adlari:
-            metin, parcalar = ocr.sutun_metni(s, sutunlar.sag(ad))
-            if not parcalar:
-                continue
-            metin = ocr.rakamlastir(metin)
-            deger = ocr.tutar_dene(metin, _TUTAR, "en")
-            if zorla or deger is None:
-                yeniden = ocr.rakamlastir(ocr.hucre_yeniden_oku(resim, parcalar))
-                if metin.startswith("-") and not yeniden.startswith("-"):
-                    yeniden = "-" + yeniden  # tek satır okuma baştaki eksiyi düşürebiliyor; işaret ilk okumadan
-                metin, deger = yeniden, ocr.tutar_dene(yeniden, _TUTAR, "en")
-            if deger is None:
-                raise OkumaHatasi("tutar", f"sayfa {s.sayfa} satır {s.no}: {ad} hücresi okunamadı ('{metin[:20]}'; görüntüden iki okuma da tutmadı)")
-            return deger
-        raise OkumaHatasi("tutar", f"sayfa {s.sayfa} satır {s.no}: {'/'.join(sutun_adlari)} sütununda sayı yok")
-
-    @staticmethod
-    def _hareket_gibi(s: ocr.OcrSatir, sutunlar: _Sutunlar | None) -> bool:
-        """Hareket satırı iki tarihle başlar; OCR bir haneyi bozmuş olabilir (0→O, 1→l), gevşek tarih deseni kabul edilir."""
-        if len(s.sozcukler) < 4:
-            return False
-        ilk, ikinci = s.sozcukler[0].metin, s.sozcukler[1].metin
-        return bool(_GEVSEK_TARIH.match(ilk) and _GEVSEK_TARIH.match(ikinci))
-
-    def _hareket(self, resim, s: ocr.OcrSatir, sutunlar: _Sutunlar, belge_tarihi: date, sira: int, zorla: bool = False) -> Hareket:  # type: ignore[no-untyped-def]
-        sozcukler = list(s.sozcukler)
-        if len(sozcukler) < 4:
-            raise OkumaHatasi("deger", f"sayfa {s.sayfa} satır {s.no} tanınmadı: '{s.metin[:40]}'")
-        tarihler = []
-        for w in sozcukler[:2]:
-            yazi = ocr.rakamlastir(w.metin).replace(",", ".")
-            if not _TARIH.match(yazi):
-                yazi = ocr.rakamlastir(ocr.hucre_oku(resim, w.sol - 4, w.ust, w.sag + 4, w.ust + w.yuk, "0123456789."))
-            try:
-                tarihler.append(_tarih(yazi))
-            except OkumaHatasi as hata:
-                raise OkumaHatasi("tarih", f"sayfa {s.sayfa} satır {s.no}: {hata}") from None
-        if tarihler[0] != belge_tarihi:
-            raise OkumaHatasi("tarih", f"sayfa {s.sayfa} satır {s.no}: hareket tarihi {tarihler[0].isoformat()} belge tarihinden ({belge_tarihi.isoformat()}) "
-                                       "farklı (günlük belge; görüntü okuma hatası olabilir)")
-        tutar = self._sayi(resim, s, sutunlar, "tutar", zorla=zorla)
-        bakiye = self._sayi(resim, s, sutunlar, "bakiye", zorla=zorla)
-        aciklama = " ".join(w.metin for w in sozcukler if w.sol >= sutunlar.aciklama[0] - 4)
-        return Hareket(sira, tarihler[0], tarihler[1], aciklama, "", tutar, bakiye, _kaynak(s))
+    def _hesap_satiri(resim, s: ocr.OcrSatir, duz: str, hesap: _Hesap, sutunlar: alanlar.Sutunlar | None,  # type: ignore[no-untyped-def]
+                      belge_tarihi: date) -> alanlar.Sutunlar | None:
+        """Hesap bloğunun bir satırı hesaba işlenir; güncel sütun başlıkları döner (başlık satırında yenilenir)."""
+        if duz.startswith("hesap no") and not hesap.hesap_no:
+            hesap.hesap_no = alanlar.hesap_no(s)
+            return sutunlar
+        if duz.startswith("iban no"):
+            hesap.iban, hesap.iban_kaynak = alanlar.iban_oku(resim, s), alanlar.kaynak(s)
+            return sutunlar
+        yeni_sutunlar = alanlar.sutunlar(s) if duz.startswith("tarih") else None
+        if yeni_sutunlar:
+            return yeni_sutunlar
+        if "devr. bakiye" in duz or "balance forward" in duz:
+            if sutunlar is None:
+                raise OkumaHatasi("baslik", f"sayfa {s.sayfa} satır {s.no}: açılış satırından önce sütun başlığı yok")
+            hesap.acilis, hesap.acilis_kaynak = alanlar.sayi(resim, s, sutunlar, "bakiye", "tutar"), alanlar.kaynak(s)
+            return sutunlar
+        if alanlar.hareket_gibi(s):
+            if sutunlar is None:
+                raise OkumaHatasi("baslik", f"sayfa {s.sayfa} satır {s.no}: hareket satırından önce sütun başlığı yok")
+            hareket = alanlar.hareket(resim, s, sutunlar, belge_tarihi, len(hesap.hareketler) + 1)
+            onceki = hesap.hareketler[-1].bakiye if hesap.hareketler else hesap.acilis
+            if onceki is not None and hareket.bakiye is not None and onceki + hareket.tutar != hareket.bakiye:
+                # OCR yazımı geçerli ama yanlış bir sayı okumuş olabilir (6 → 60): iki hücre görüntüden yeniden okunur; zincir yine
+                # tutmazsa hesap OKUNAMADI (ekstre.bakiye_zincirini_denetle) — tahminle düzeltme yok
+                hareket = alanlar.hareket(resim, s, sutunlar, belge_tarihi, hareket.sira, zorla=True)
+            hesap.hareketler.append(hareket)
+        return sutunlar
 
     @staticmethod
     def _ekstre(h: _Hesap, belge_tarihi: date, tarih_kaynak: Kaynak) -> Ekstre:
         if not h.iban:
             raise OkumaHatasi("deger", f"hesap bloğunda IBAN yok (sayfa {h.para_kaynak.sutun} satır {h.para_kaynak.satir} bloğu)")
-        if h.acilis is None:
-            raise OkumaHatasi("deger", f"{h.iban}: 'Devr. Bakiye' (açılış) satırı yok")
+        if h.acilis is None:  # hesabın kimliği kısmi hatada ayrıca durur (T-122): cümle IBAN'ın tamamını taşımaz
+            raise OkumaHatasi("deger", f"'Devr. Bakiye' (açılış) satırı yok (sayfa {h.para_kaynak.sutun} satır {h.para_kaynak.satir} bloğu)")
+        h.hareketler = ocr.bakiyeyi_turet(h.hareketler, h.acilis)  # okunamayan bakiye (None) önce: tanıklı türetme ya da OKUNAMADI
         h.hareketler = ocr.tutari_bakiyeden_duzelt(h.hareketler, h.acilis)
         bakiye_zincirini_denetle(h.hareketler, h.acilis)
         kapanis = h.hareketler[-1].bakiye if h.hareketler else h.acilis

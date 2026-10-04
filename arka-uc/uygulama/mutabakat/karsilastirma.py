@@ -3,10 +3,17 @@ Karşılaştırma motoru (T-15) — her hesap için SAP, T-Base ve banka kapanı
 
 Sonuç önceliği (bir hesapta ilk tutan kural; testler/ornekler/README.md):
   1 raporda_yok · 2 yanlis_gun / ekstre_yok · 3 mukerrer_belge · 4 okunamadi · 5 bakiye_bos · 6 para_birimi_farkli ·
-  7 fark · 8 dogrulanamadi · 9 ok
-- İlk gün istisnası (T-65, ürün sahibi 28.09.2026): tutarlar eşit, belge kendi içinde tuttu ve DOĞRULANAMADI'nın tek nedeni "önceki
-  ekstre sistemde yok" ise sonuç OK, nedeni `ok_ilk_gun` (notlu). Önceki gün belirsizse (mükerrer), çok eskiyse ya da başka para
-  birimindeyse istisna yok: DOĞRULANAMADI kalır, insan bakar.
+  7 fark · 8 ok (notlu: ilk gün T-65 · zincir kesik 04.10 · ekstre zinciri doğrulanamadı T-119) · 9 ok
+- İlk gün istisnası (T-65, ürün sahibi 28.09.2026): tutarlar eşit, belge kendi içinde tuttu ve doğrulamanın tek yapılamayan denetimi
+  "önceki ekstre sistemde yok" ise sonuç OK, nedeni `ok_ilk_gun` (notlu).
+- Zincir kesik (ürün sahibi onayı 04.10.2026): tutarlar eşit, belge kendi içinde tuttu ve tek yapılamayan denetim süreklilik — önceki ekstre
+  bir önceki iş gününün değil (dogrulama.py) — ise sonuç OK, nedeni `ok_zincir_kesik` (denetim nedende; not: "zincir kesik: …").
+  Tutarlar eşit değilse olağan FARK: zincirin kesik olması farkı ne açıklar ne örter. 🔴 Eylül toplu koşusu: bu hesaplar "ekstre
+  kendi içinde tutmuyor" diye OKUNAMADI görünüyordu.
+- Zincir doğrulanamadı (T-119, Tuğçe 02.10: "doğrulanmadı kısmını çıkarabiliriz, kafa karışıklığı olmasın"; ürün sahibi 03.10: OK + küçük not):
+  üç tutar eşit ama ekstre zinciri başka bir nedenle doğrulanamadıysa (önceki gün belirsiz, açılış yok, başka para birimi, iki sorun…)
+  sonuç OK, nedeni `ok_dogrulanamadi` (notlu: denetimler nedende durur, ekranda küçük not, geniş Excel'de tam cümle). DOĞRULANAMADI
+  sonucu artık ÜRETİLMEZ; eski çalıştırmalarda kayıtlı duran satırlar için etiketler kalır. Ay sonu kuralı: notlu OK denk sayılır.
 - Tolerans (varsayılan 0,00) ayarlardan gelir: |a − b| ≤ tolerans eşit sayılır. Varsayılan kuruşu kuruşuna.
 - Fark kaynağı: `tutmayan` hangi tarafın ayrıldığını söyler (banka: SAP = T-Base ≠ banka · tbase · sap · hepsi);
   üç ikilinin farkı ayrıca tutulur (banka − SAP, banka − T-Base, T-Base − SAP).
@@ -23,7 +30,7 @@ from dataclasses import dataclass, field
 from datetime import date
 from decimal import Decimal
 
-from ..aciklama import yaz
+from ..aciklama import yaz, metin
 from ..okuyucular.tbase import RaporSatiri
 from ..para import duz_yaz
 from .kapsam import BeklenenHesap, GunBelgesi, GunKapsami, HesapKapsami, Uyari
@@ -63,8 +70,13 @@ def _sonuc(k: HesapKapsami, sonuc: str, neden: tuple[str, dict[str, object]], ra
     """`neden`: (açıklama kodu, değerleri) — Türkçe cümle buradan kurulur, kod ve değerler `ayrinti`da saklanır."""
     kod, degerler = neden
     banka = belge.ekstre.kapanis if belge else None
+    ayrinti: dict[str, object] = {"kod": kod, "degerler": degerler}
+    if belge is not None and belge.ekstre.bakiye_kaynagi in ("onceki_gun", "sifir"):
+        # T-118: bankanın bakiyesi ekstreden değil, hareketsiz gün kuralından — OK'ta da farkta da görünür (sessiz değil)
+        tarih = belge.ekstre.bakiye_kaynagi_tarihi
+        ayrinti["ek"] = {"kod": f"bakiye_kaynagi_{belge.ekstre.bakiye_kaynagi}", "degerler": {"tarih": tarih.isoformat()} if tarih else {}}
     return HesapSonucu(k.hesap, sonuc, rapor.sap if rapor else None, rapor.tbase if rapor else None, banka, *farklar, tutmayan,
-                       yaz(kod, degerler, "tr"), rapor, belge, {"kod": kod, "degerler": degerler})
+                       metin(ayrinti, "tr"), rapor, belge, ayrinti)
 
 
 def _tutmayan(sap: Decimal, tbase: Decimal, banka: Decimal, esit) -> str:  # type: ignore[no-untyped-def]
@@ -126,8 +138,10 @@ def hesap_karsilastir(k: HesapKapsami, tolerans: Decimal) -> HesapSonucu:
         return _sonuc(k, "fark", neden, rapor, belge, _tutmayan(sap, tbase, banka, esit), farklar)
     if belge.dogrulama.yalniz_ilk_gun():  # T-65: sistemdeki ilk belge; tutarlar eşit ve belge kendi içinde tuttu → notlu OK
         return _sonuc(k, "ok", ("ok_ilk_gun", {}), rapor, belge, farklar=farklar)
-    if belge.dogrulama.sonuc == "dogrulanamadi":
-        return _sonuc(k, "dogrulanamadi", ("dogrulanamadi", {"denetimler": belge.dogrulama.ayrinti()}), rapor, belge, farklar=farklar)
+    if belge.dogrulama.yalniz_zincir_kesik():  # 04.10: önceki ekstre bir önceki iş gününün değil; tutarlar eşit, belge tuttu → notlu OK
+        return _sonuc(k, "ok", ("ok_zincir_kesik", {"denetimler": belge.dogrulama.ayrinti()}), rapor, belge, farklar=farklar)
+    if belge.dogrulama.sonuc == "dogrulanamadi":  # T-119: notlu OK (eskiden DOĞRULANAMADI); denetimler nedende
+        return _sonuc(k, "ok", ("ok_dogrulanamadi", {"denetimler": belge.dogrulama.ayrinti()}), rapor, belge, farklar=farklar)
     return _sonuc(k, "ok", ("ok", {}), rapor, belge, farklar=farklar)
 
 

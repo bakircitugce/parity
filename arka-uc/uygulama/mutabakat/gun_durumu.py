@@ -1,12 +1,15 @@
 """
 Günün durumu (T-16) — OK'lar, kapanış ve günü bozan değişiklikler. Gün = şirket + tarih (T-36, mutabakat/gun.py).
 
-- OK: Hazine ve Muhasebe'nin "kayıtlarım tamam" bildirimi; ikisi de geçerliyken gün çalıştırılabilir.
+- OK: Hazine ve Muhasebe'den "bilgi aldım" teyidi (T-120; eskiden "kayıtlarım tamam" bildirimi ve karşılaştırmanın ön şartıydı).
+  İki ekibin satırı da geçerliyse teyit vardır (teyit.py). Karşılaştırma teyidi beklemez; günü kapatan onay zincirinin ilk adımı
+  ister (onaylar.py → 409 teyit_eksik).
 - Kapanış: günün geçerli çalıştırması son kademede (üç kademede onaylayan, tek kademede hazırlayan — T-62) onaylandıysa gün
   KAPALIDIR: dosyası, OK'ları ve sonucu
   değiştirilemez; ayar ya da hesap listesi değişse bile yeniden hesaplanmaz (sonuç o günün ayarlarıyla kayıtlı).
 - Günü bozan değişiklik (dosya eklendi/çıkarıldı, OK geri alındı, gün sıfırlandı): günün geçerli OK'ları düşer (dosya
   değiştiyse) ve geçerli çalıştırma "geçersiz" olur — onayları da onunla birlikte geçersizdir. Her düşme denetim kaydına yazılır.
+  Dosya değişince düşmenin nedeni DOSYA_DEGISTI'dir: ekran teyidin bu yüzden düştüğünü buradan bilir (teyit.teyit_dustu_mu).
 - Gün kilidi (T-28): günü değiştiren her işlem, denetimden (kapalı mı, sıra kimde) ÖNCE günü kilitler; kilit işlem
   (transaction) bitene kadar sürer. Aynı güne aynı anda gelen iki işlem sırayla yürür; ikincisi birincinin sonucunu görür.
   Kilidi alan yollar: kapaliysa_dur (dosya, OK, belge seçimi, günü sıfırlama), calistir, onayla, geri_gonder, gunu_yenile.
@@ -31,6 +34,9 @@ from ..kullanicilar import Kullanici
 from .gun import Gun
 
 EKIPLER = ("hazine", "muhasebe")
+# Günün dosyaları değişince (eklendi / çıkarıldı) gunu_boz'un nedeni. Tek yerde: teyit.teyit_dustu_mu düşen satırı bu metinle tanır
+# (ekran "dosyalar değişti, teyit düştü" der); çağıran yazıyı kendisi yazarsa iki yer ayrışır ve uyarı sessizce kaybolur.
+DOSYA_DEGISTI = "günün dosyaları değişti"
 # Danışma kilidinin ad alanı: gün kilitleri başka kilitlerle karışmasın (göç kilidi goc.py'de, tek anahtarlı ayrı alanda)
 _GUN_KILIDI = 7301
 _AYAR_KILIDI = 7302  # ayar ve hesap listesi: hesaplama paylaşımlı, değişiklik tekil (GPT S6)

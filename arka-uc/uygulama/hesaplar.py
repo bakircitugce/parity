@@ -6,9 +6,14 @@ ve PUT /api/hesaplar/{iban}/etkin (yalnız yönetici; T-56 Hesaplar ekranı).
   🔴 29.09.2026 (T-56 keşfi): her role bütün şirketlerin IBAN listesi gidiyordu.
 - İçeri aktarma CSV ya da Excel'dir (xlsx: ilk sayfa, aynı başlıklar; hücre yazısı olduğu gibi alınır). CSV noktalı virgüllü;
   UTF-8 ya da Windows-1254. Başlık:
-  kod;sirket_kodu;sirket;banka_kodu;banka;iban;para_birimi;okuyucu;aciklama[;hesap_no]
+  kod;sirket_kodu;sirket;banka_kodu;banka;iban;para_birimi;okuyucu;aciklama[;hesap_no][;posta_gondericisi][;ay_sonu_istisnasi][;standart_banka_yazisi]
   `hesap_no` (T-48, isteğe bağlı): bankanın ekstrede yazdığı IBAN dışı hesap kimliği (QNB/HSBC MT940 :25:), birden çok yazım
-  "|" ile; hesap_kimligi tablosuna yazılır, IBAN'sız belge bununla hesaba bağlanır (eslesme.py).
+  "|" ile; hesap_kimligi tablosuna yazılır, IBAN'sız belge bununla hesaba bağlanır (eslesme.py). `ay_sonu_istisnasi` (T-114):
+  "evet" yazılan hesap ay sonu kapanışını engellemez (payroll gibi); kolon yoksa var olan işaretler korunur.
+  `standart_banka_yazisi` (T-116, göç 0026): standart Excel'in "Banka" sütununa bu hesap için hep yazılan metin (Tuğçe'nin yazdığı
+  gibi; içinde ';' varsa CSV'de tırnaklı — csv modülü okur); boşsa rapor ekstrenin kaynağını yazar; kolon yoksa var olan yazı korunur.
+  Ay sonu istisnası (payroll) hesapta Banka hücresi bu yazı olsa da HEP boş kalır (T-129: Tuğçe'nin 17 dosyasında 64 payroll satırının
+  hepsi boş, ekstresi gelen günler dahil).
 - Hepsi ya da hiçbiri: bir satır bile geçersizse (IBAN sağlaması, para birimi, eksik kolon) hiçbir şey yazılmaz;
   hatalı satırlar numaralarıyla döner. Şirket ve banka koduyla, hesap IBAN'la eşleşir: varsa güncellenir, yoksa eklenir.
 - Listede olmayan hesap silinmez (geçmiş sonuçlar ona bağlı); kapatmak ayrı iştir. Aktarma denetim kaydına yazılır.
@@ -44,7 +49,15 @@ KOLONLAR = ("kod", "sirket_kodu", "sirket", "banka_kodu", "banka", "iban", "para
 # İsteğe bağlı kolonlar (herhangi biri, zorunlu kolonlardan sonra): hesap_no — bankanın ekstrede yazdığı IBAN dışı hesap kimliği
 # (QNB/HSBC MT940 :25:, T-48); posta_gondericisi — bankanın ekstre gönderen e-posta adresi ya da alan adı (T-33 ek, Tuğçe'nin
 # 28.09 listesi): sabah toplama "e-posta bulundu"yu gönderen adresinin içinde küçük harfle arar. Birden çok yazım "|" ile.
-SECMELI_KOLONLAR = ("hesap_no", "posta_gondericisi")
+# ay_sonu_istisnasi — "evet" yazılan hesap (payroll gibi ekstresi gelmeyen) ay sonu kapanışını engellemez (T-114, Tuğçe 30.09);
+# boş ya da "hayır" olağan hesap. Kolon başlıkta YOKSA var olan işaretler korunur (kullanıcı alıştığı kolonsuz listeyi yeniden
+# yükleyince payroll işaretleri sessizce silinmesin — denetim 02.10).
+# standart_banka_yazisi — standart Excel'in "Banka" (U) sütununa bu hesap için hep yazılan metin (T-116; ürün sahibi 03.10: Tuğçe'nin
+# yazdığı gibi sabit). En çok 500 karakter (göç 0026); '=' ile başlayamaz (Excel'de formül olurdu). Kolon YOKSA var olan yazı korunur,
+# varsa yazılır (boş hücre temizler) — ay_sonu_istisnasi deseni.
+SECMELI_KOLONLAR = ("hesap_no", "posta_gondericisi", "ay_sonu_istisnasi", "standart_banka_yazisi")
+YAZI_SINIRI = 500
+_EVET, _HAYIR = {"evet", "e", "1", "true", "x"}, {"", "hayir", "hayır", "h", "0", "false"}
 
 
 class HesapEtkinligi(BaseModel):
@@ -55,13 +68,15 @@ def _hesaplar(bag: psycopg.Connection, sirket_idleri: list[int], hesap_iban: str
     """Verilen şirketlerin hesapları (şirket kodu, banka adı, sırayla); `hesap_iban` verilirse yalnız o hesap."""
     satirlar = bag.execute(
         "SELECT h.kisa_ad, h.iban, h.para_birimi, s.kod, s.ad, b.kod, b.ad, h.okuyucu, h.aciklama, h.posta_gondericisi, h.etkin, "
-        "COALESCE((SELECT string_agg(k.deger, '|' ORDER BY k.deger) FROM hesap_kimligi k WHERE k.hesap_id = h.id AND k.tur = 'hesap_no'), '') "
+        "COALESCE((SELECT string_agg(k.deger, '|' ORDER BY k.deger) FROM hesap_kimligi k WHERE k.hesap_id = h.id AND k.tur = 'hesap_no'), ''), "
+        "h.ay_sonu_istisnasi, h.standart_banka_yazisi "
         "FROM hesap h JOIN sirket s ON s.id = h.sirket_id JOIN banka b ON b.id = h.banka_id "
         "WHERE h.sirket_id = ANY(%s) AND (%s::text IS NULL OR h.iban = %s) ORDER BY s.kod, b.ad, h.id",
         (sirket_idleri, hesap_iban, hesap_iban)).fetchall()
     return [{"kod": ad, "ad": ad or i, "iban": i, "paraBirimi": pb, "sirket": sa, "sirketKodu": sk, "banka": ba, "bankaKodu": bk,
-             "okuyucu": ok, "aciklama": ac, "postaGondericisi": pg, "etkin": e, "hesapNo": hn}
-            for ad, i, pb, sk, sa, bk, ba, ok, ac, pg, e, hn in satirlar]
+             "okuyucu": ok, "aciklama": ac, "postaGondericisi": pg, "etkin": e, "hesapNo": hn, "aySonuIstisnasi": ist,
+             "standartBankaYazisi": sby}
+            for ad, i, pb, sk, sa, bk, ba, ok, ac, pg, e, hn, ist, sby in satirlar]
 
 
 def _gorulen_sirketler(bag: psycopg.Connection, kullanici: Kullanici) -> list[int]:
@@ -103,6 +118,22 @@ def _satirlari_denetle(metin: str) -> list[dict[str, str]]:
         s = {k.strip(): (v or "").strip() for k, v in satir.items() if k}
         s.setdefault("hesap_no", "")
         s.setdefault("posta_gondericisi", "")
+        if any(h.strip() for h in satir.get(None) or []):  # başlığı olmayan fazla hücre: DictReader None anahtarına koyar; sessizce yutulmasın
+            hatalar.append(f"satır {sira}: başlık satırında adı olmayan fazla hücre var")
+        if "ay_sonu_istisnasi" in basliklar:
+            istisna = s.get("ay_sonu_istisnasi", "").strip().lower()
+            if istisna not in _EVET | _HAYIR:
+                hatalar.append(f"satır {sira}: ay_sonu_istisnasi 'evet' ya da 'hayır' olmalı")
+            s["ay_sonu_istisnasi"] = istisna in _EVET  # type: ignore[assignment]
+        else:
+            s["ay_sonu_istisnasi"] = None  # type: ignore[assignment]  # kolon yok: var olan işaret korunur (COALESCE, ice_aktar)
+        if "standart_banka_yazisi" in basliklar:  # T-116: Tuğçe'nin "Banka" yazısı olduğu gibi (kırpılmaz; sınırı aşan açık hata)
+            if len(s["standart_banka_yazisi"]) > YAZI_SINIRI:
+                hatalar.append(f"satır {sira}: standart_banka_yazisi {YAZI_SINIRI} karakteri aşıyor")
+            if s["standart_banka_yazisi"].startswith("="):
+                hatalar.append(f"satır {sira}: standart_banka_yazisi '=' ile başlayamaz (Excel'de formül olur)")
+        else:
+            s["standart_banka_yazisi"] = None  # type: ignore[assignment]  # kolon yok: var olan yazı korunur (COALESCE, ice_aktar)
         gondericiler = [g.strip().lower() for g in s["posta_gondericisi"].split("|") if g.strip()]
         if any(" " in g or "." not in g for g in gondericiler):
             hatalar.append(f"satır {sira}: posta göndericisi geçersiz (e-posta adresi ya da alan adı, boşluksuz)")
@@ -140,11 +171,14 @@ def ice_aktar(istek: Request, icerik: bytes | None = Body(default=None, media_ty
         banka = bag.execute("INSERT INTO banka (kod, ad) VALUES (%s, %s) ON CONFLICT (kod) DO UPDATE SET ad = EXCLUDED.ad RETURNING id",
                             (s["banka_kodu"].upper(), s["banka"])).fetchone()[0]
         yeni = bag.execute(
-            "INSERT INTO hesap (sirket_id, banka_id, iban, para_birimi, okuyucu, aciklama, kisa_ad, posta_gondericisi) VALUES (%s, %s, %s, %s, %s, %s, %s, %s) "
+            "INSERT INTO hesap (sirket_id, banka_id, iban, para_birimi, okuyucu, aciklama, kisa_ad, posta_gondericisi, ay_sonu_istisnasi, "
+            "standart_banka_yazisi) VALUES (%s, %s, %s, %s, %s, %s, %s, %s, COALESCE(%s::boolean, false), COALESCE(%s::text, '')) "
             "ON CONFLICT (iban) DO UPDATE SET sirket_id = EXCLUDED.sirket_id, banka_id = EXCLUDED.banka_id, para_birimi = EXCLUDED.para_birimi, "
             "okuyucu = EXCLUDED.okuyucu, aciklama = EXCLUDED.aciklama, kisa_ad = EXCLUDED.kisa_ad, posta_gondericisi = EXCLUDED.posta_gondericisi, "
-            "etkin = true RETURNING (xmax = 0)",
-            (sirket, banka, s["iban"], s["para_birimi"], s["okuyucu"], s["aciklama"][:500], s["kod"][:60], s["posta_gondericisi"][:500])).fetchone()[0]
+            "ay_sonu_istisnasi = COALESCE(%s::boolean, hesap.ay_sonu_istisnasi), "  # NULL = kolon yok: koru
+            "standart_banka_yazisi = COALESCE(%s::text, hesap.standart_banka_yazisi), etkin = true RETURNING (xmax = 0)",
+            (sirket, banka, s["iban"], s["para_birimi"], s["okuyucu"], s["aciklama"][:500], s["kod"][:60], s["posta_gondericisi"][:500],
+             s["ay_sonu_istisnasi"], s["standart_banka_yazisi"], s["ay_sonu_istisnasi"], s["standart_banka_yazisi"])).fetchone()[0]
         eklenen, guncellenen = (eklenen + 1, guncellenen) if yeni else (eklenen, guncellenen + 1)
         # Hesap kimlikleri (T-48): listedeki yazımlar hesabın kimlik satırlarını bütünüyle belirler (eski yazım listeden düşerse silinir)
         hesap_id = bag.execute("SELECT id FROM hesap WHERE iban = %s", (s["iban"],)).fetchone()[0]
@@ -167,7 +201,8 @@ def disa_aktar(istek: Request, kullanici: Kullanici = Depends(rol_gerekli("yonet
     hesaplar = [h for h in _hesaplar(bag, _gorulen_sirketler(bag, kullanici)) if h["etkin"]]
     for h in hesaplar:
         yazici.writerow([h["kod"], h["sirketKodu"], h["sirket"], h["bankaKodu"], h["banka"], h["iban"], h["paraBirimi"], h["okuyucu"],
-                         h["aciklama"], h["hesapNo"], h["postaGondericisi"]])
+                         h["aciklama"], h["hesapNo"], h["postaGondericisi"], "evet" if h["aySonuIstisnasi"] else "",
+                         h["standartBankaYazisi"]])  # içinde ';' varsa csv modülü tırnaklar
     denetim.yaz(bag, "hesap_listesi_indirildi", kullanici_id=kullanici.id, kullanici_adi=kullanici.kullanici_adi, nesne="hesap",
                 ayrinti={"hesap": len(hesaplar)}, adres=istemci_adresi(istek))
     bag.commit()

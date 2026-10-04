@@ -1,0 +1,58 @@
+"""
+Standart Excel'in (T-116) sayfa dosyalarının ortak parçaları: sayfa adları, tabloların ilk satırı, T-Base yazımı (TL, dörtlü boşluklu
+IBAN), tutar hücresi, örnek satırın biçimini kopyalama, koşullu biçimin aralığını değiştirme.
+
+Neden ayrı: standart.py (düzen, Daily Transactions, resimler, gömme) ve standart_islem.py (Investment / FX hücreleri) ikisi de bunları
+kullanır; ikisi birbirini içe aktarmasın diye tek kaynak burada (T-129'da standart.py 300 satırı aşınca bölündü). ekran_resmi.py de
+resme yazdığı hücreleri sayfayla aynı yazımla buradan alır.
+"""
+
+from __future__ import annotations
+
+from copy import copy
+
+from openpyxl.formatting.formatting import ConditionalFormattingList
+from openpyxl.worksheet.worksheet import Worksheet
+
+from .stil import tutar_degeri
+
+EKRAN, GUNLUK, VADELI, KREDI, DOVIZ = ("Daily Transactions - Screen", "Daily Transactions", "Investment (Vadeli)", "Loan (Kredi)",
+                                       "FX (Döviz)")
+SAYFALAR = (EKRAN, GUNLUK, VADELI, KREDI, DOVIZ)
+ILK_SATIR = 6  # her tabloda veri 6. satırdan başlar (5. satır başlık); şablonun 6. satırı biçim örneği
+
+
+def tbase_para_birimi(pb: str) -> str:
+    """T-Base'in yazımı: TRY → TL; ötekiler olduğu gibi (Tuğçe'nin SUMIF'leri 'TL' arar)."""
+    return "TL" if pb == "TRY" else pb
+
+
+def iban_bosluklu(iban: str) -> str:
+    """T-Base dökümündeki yazım: dörtlü gruplar boşlukla (TR12 3456 …)."""
+    duz = (iban or "").replace(" ", "")
+    return " ".join(duz[i:i + 4] for i in range(0, len(duz), 4))
+
+
+def sayi(deger: object) -> object:
+    """Tutar metni ("1234.56") → sayı hücresi; boş → boş hücre."""
+    if deger in (None, ""):
+        return None
+    return tutar_degeri(str(deger))
+
+
+def ornek_bicimi_kopyala(ws: Worksheet, satir: int, sutunlar: range) -> None:
+    """Şablonun örnek satırının (6) biçimini `satir`ın `sutunlar`ına kopyalar (6. satırın kendisine dokunmaz)."""
+    if satir == ILK_SATIR:
+        return
+    for sutun in sutunlar:
+        ws.cell(row=satir, column=sutun)._style = copy(ws.cell(row=ILK_SATIR, column=sutun)._style)  # noqa: SLF001
+
+
+def kosullu_bicimi_uzat(ws: Worksheet, eski: str, yeni: str) -> None:
+    """Şablondaki kuralın aralığını (ör. S6:T37) satır sayısına göre değiştirir; kural ve biçimi aynen kalır."""
+    liste = ConditionalFormattingList()
+    for cf in ws.conditional_formatting:
+        aralik = yeni if str(cf.sqref) == eski else str(cf.sqref)
+        for kural in cf.rules:
+            liste.add(aralik, kural)
+    ws.conditional_formatting = liste

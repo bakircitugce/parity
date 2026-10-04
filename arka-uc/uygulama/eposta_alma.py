@@ -7,6 +7,9 @@ belgeleri olur; e-postanın kendisi kaynak (kanıt) olarak saklanır, güne bağ
   olmaz. Türü rapor ya da ekstre olan ekler güne bağlanır; ötekiler (imza görseli, tanınmayan biçim) saklanır ama güne girmez.
 - Gövde: bir okuyucu gövde metnini ekstre olarak tanıyorsa (Garanti gibi bankalar ekstreyi gövdede tablo olarak gönderir)
   "<konu> (gövde).txt" adıyla belge olur ve güne bağlanır. Eksiz ama gövdeli e-posta böylece geçerlidir (GPT görüşü).
+- Eksiz cevap (Denizbank "Hareket bulunmamaktadır.", ürün sahibi onayı 04.10.2026): gövde tek başına okunmuyorsa e-postanın cevap belgesi
+  yazılır (okuyucular/eposta_cevabi.py: gönderen, hesap listesinde göndericiyi yazan bankalar, konu, ekler, gövde) ve bir okuyucu onu
+  tanırsa (denizbank_cevap.py) aynı adla belge olur. Karar okuyucunundur; burada yalnız gerçekler toplanır.
 - Güne bağlanan ek de okunabilir gövde de yoksa uyarı `eposta_okunabilir_belge_yok` (sessiz kalmaz); gömülü/OLE ekler
   `atlananlar`da adıyla listelenir (`eposta_ek_atlandi`). E-posta kaydı `eposta` tablosuna (göç 0012).
 - Gün kapalıysa güne bağlama 409 verir (olağan yüklemeyle aynı kural); e-posta kaydı yine saklanır (işlem çağıranındır).
@@ -29,7 +32,7 @@ from . import denetim
 from .dosya_turu import tespit_et
 from .kullanicilar import Kullanici
 from .mutabakat.gun import Gun
-from .okuyucular import eposta
+from .okuyucular import eposta, eposta_cevabi
 from .okuyucular.tablo import OkumaHatasi
 from .sirketler import belgenin_sirketleri, erisilebilir
 
@@ -92,6 +95,30 @@ def _parca_kaydet(bag: psycopg.Connection, ust_id: int, ad: str, icerik: bytes, 
     return Parca(int(kimlik), ad, bicim, tur, tekrar, bool(hedefler), tuple(h.sirket_kodu for h in hedefler), tuple(disarida))
 
 
+def _listedeki_bankalar(bag: psycopg.Connection, adres: str) -> tuple[str, ...]:
+    """Hesap listesinde bu göndericiyi posta_gondericisi olarak yazan bankalar ("KOD Ad"). Listedeki yazım tam adres ya da alan adıdır
+    ('|' ile birden çok); eşleşme tam adres ya da alan adı (alt alan dahil) — parça araması değil: gönderen kimliği okuyucunun kararına girer."""
+    adres = adres.strip().lower()
+    alan = adres.rsplit("@", 1)[1] if "@" in adres else ""
+    bankalar: set[str] = set()
+    for kod, ad, gondericiler in bag.execute(
+            "SELECT DISTINCT b.kod, b.ad, h.posta_gondericisi FROM hesap h JOIN banka b ON b.id = h.banka_id "
+            "WHERE h.etkin AND h.posta_gondericisi <> ''").fetchall():
+        for yazim in (g.strip() for g in str(gondericiler).lower().split("|")):
+            alan_yazimi = yazim.removeprefix("@")  # "@denizbank.com" de alan adıdır
+            if yazim and (yazim == adres or (alan and "@" not in alan_yazimi and (alan == alan_yazimi or alan.endswith("." + alan_yazimi)))):
+                bankalar.add(f"{kod} {ad}")
+    return tuple(sorted(bankalar))
+
+
+def _cevap_belgesi(bag: psycopg.Connection, posta: eposta.Eposta) -> bytes | None:
+    """Eksiz banka cevabının belgesi (okuyucular/eposta_cevabi.py), bir okuyucu tanıyorsa; tanımıyorsa None (belge olmaz)."""
+    if not posta.govde.strip():
+        return None
+    belge = eposta_cevabi.belge_yaz(posta, _listedeki_bankalar(bag, posta.gonderen_adres))
+    return belge if tespit_et(belge, "cevap.txt").tur == "ekstre" else None
+
+
 def epostayi_isle(bag: psycopg.Connection, dosya_id: int, icerik: bytes, gun: Gun | None, kullanici: Kullanici, adres: str,
                   gune_ekle: GuneEkle, bicim: str = "msg") -> dict[str, object]:
     """E-postayı (.msg ya da .eml) çözer, kaydını yazar, eklerini ve okunabilir gövdesini belge yapar; ekrana dönecek özet."""
@@ -107,9 +134,11 @@ def epostayi_isle(bag: psycopg.Connection, dosya_id: int, icerik: bytes, gun: Gu
     parcalar = [_parca_kaydet(bag, dosya_id, _temiz_ad(ek.ad, f"ek-{sira}"), ek.icerik, gun, kullanici, adres, gune_ekle)
                 for sira, ek in enumerate(posta.ekler, start=1)]
     govde = posta.govde.encode("utf-8")
+    ad = _temiz_ad(f"{posta.konu or 'e-posta'} (gövde).txt", "e-posta (gövde).txt")
     if posta.govde.strip() and tespit_et(govde, "govde.txt").tur == "ekstre":  # gövdedeki tabloyu bir okuyucu tanıyor
-        ad = _temiz_ad(f"{posta.konu or 'e-posta'} (gövde).txt", "e-posta (gövde).txt")
         parcalar.append(_parca_kaydet(bag, dosya_id, ad, govde, gun, kullanici, adres, gune_ekle))
+    elif (cevap := _cevap_belgesi(bag, posta)) is not None:  # eksiz cevap (Denizbank "hareket yok"): okuyucusu tanıyor
+        parcalar.append(_parca_kaydet(bag, dosya_id, ad, cevap, gun, kullanici, adres, gune_ekle))
     uyarilar: list[str] = []
     if not any(p.gune_eklendi for p in parcalar) if gun is not None else not any(p.tur in GUNE_GIREN_TURLER for p in parcalar):
         uyarilar.append("eposta_okunabilir_belge_yok")

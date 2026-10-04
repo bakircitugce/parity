@@ -8,7 +8,9 @@ Günün kapsamı (T-14) — hangi hesaplar karşılaştırılacak ve her birinin
 - Ekstreler belgenin kendi tarihine göre ayrılır: o günün ekstreleri ve günün dosyaları arasında gelen başka tarihli
   ekstreler (YANLIŞ GÜN adayı).
 - Hesap sonucu olmayan her şey uyarıdır: listede olmayan hesap (rapor ya da ekstrede), hiç okunamayan dosya (adı ve nedeni),
-  raporun okunamayan satırı, başka güne ait rapor. Uyarılar ekranda sonuç tablosunun üstünde ve raporun Özet'inde gösterilir.
+  raporun okunamayan satırı, başka güne ait rapor, çok hesaplı belgede okunamayan hesap (T-122: dosya, kısaltılmış IBAN ya da hesap no,
+  satır, neden — o hesap karşılaştırmada "ekstre yok", nedeni bu uyarıda). Uyarılar ekranda sonuç tablosunun üstünde ve raporun
+  Özet'inde gösterilir.
 - Cümle parçası taşıyan uyarının ayrıntısı KALIP + DEĞER olarak kurulur (T-96, Uyari.kalipli): Türkçe cümle kayda, kalıbın adı ve
   değerleri yanına; Türkçe dışındaki ekran ve rapor cümleyi aynı değerlerden kendi dilinde kurar (aciklama_uyari.py). Okuma
   uyarılarında okuyucunun nedeni Türkçe cümledir: öteki dilde okuma hatası KODUNUN başlığı yazılır.
@@ -23,7 +25,7 @@ from typing import NamedTuple
 
 from ..aciklama_uyari import turkce_ayrinti
 from ..dogrulama import Dogrulama
-from ..okuyucular.ekstre import Ekstre
+from ..okuyucular.ekstre import Ekstre, KismiHata
 from ..okuyucular.tbase import RaporOkumasi, RaporSatiri
 
 
@@ -72,7 +74,7 @@ class OkunamayanDosya(NamedTuple):
 
 @dataclass(frozen=True)
 class Uyari:
-    tur: str  # listede_olmayan_hesap · okunamayan_dosya · rapor_satiri_okunamadi · rapor_baska_gun (+ calistirma.py ve islem_adimi.py'nin türleri)
+    tur: str  # listede_olmayan_hesap · okunamayan_dosya · hesap_okunamadi · rapor_satiri_okunamadi · rapor_baska_gun (+ calistirma.py ve islem_adimi.py'nin türleri)
     ayrinti: str  # Türkçe cümle (kayıttaki kanıt); dilden bağımsız uyarıda IBAN ya da dosya adı
     # Ayrıntının kalıbı ve değerleri (aciklama_uyari.KALIP): Türkçe dışındaki ekran ve rapor cümleyi bunlardan kurar. Dilden bağımsız
     # uyarıda boş. 🔴 T-96 denetimi (30.09): İngilizce ekranda (Sonuç → Uyarılar) ve İngilizce Excel'de (Summary → Warnings) okuyucunun
@@ -108,6 +110,22 @@ def eslesmeyen_uyarisi(dosya: str, ekstre: Ekstre, durum: str, adaylar: Sequence
     return Uyari.kalipli("hesap_eslesmedi", degerler | {"adaylar": list(adaylar)}, kalip="hesap_birden_cok")
 
 
+def hesap_kisalt(hesap: str) -> str:
+    """Uyarıdaki hesap kimliği (T-122): IBAN kısaltılır ("TR46…1001" — uyarı kaydı ve rapor bütün numarayı taşımaz, Oku adımı tamamını
+    gösterir); kısa hesap no ve "#sıra" olduğu gibi."""
+    return f"{hesap[:4]}…{hesap[-4:]}" if len(hesap) > 12 else hesap
+
+
+def hesap_okunamadi_uyarisi(dosya: str, hata: KismiHata) -> Uyari:
+    """Çok hesaplı belgede okunamayan hesap (T-122; okuyucular/ekstre.KismiHata): ötekiler okundu, bu hesap karşılaştırmada "ekstre yok"
+    olur ve nedeni bu uyarıda durur. Satırı biliniyorsa kalıp satırlı; bilinmiyorsa satırsız (kalıp yer tutucusu boş kalmaz).
+    Okuyucunun nedeni Türkçe cümledir; öteki dil okuma hatası kodunun başlığını yazar (T-96 deseni)."""
+    degerler: dict[str, object] = {"dosya": dosya, "hesap": hesap_kisalt(hata.hesap), "kod": hata.kod}
+    if hata.satir is None:
+        return Uyari.kalipli("hesap_okunamadi", degerler, kalip="hesap_okunamadi_satirsiz", neden=hata.neden)
+    return Uyari.kalipli("hesap_okunamadi", degerler | {"satir": hata.satir}, neden=hata.neden)
+
+
 def baska_sirketin_satirlari_uyarisi(dosya: str, sirket: str, sayi: int) -> Uyari:
     """Raporda öteki şirketin hesaplarına ait satırlar (T-36; calistirma.py): karşılaştırmaya girmez, şirket başına bir uyarı."""
     return Uyari.kalipli("baska_sirketin_hesabi", {"dosya": dosya, "sirket": sirket, "sayi": sayi}, kalip="baska_sirketin_satirlari")
@@ -137,8 +155,10 @@ def kapsam_kur(
     raporlar: list[tuple[str, RaporOkumasi]],
     ekstreler: list[GunBelgesi],
     okunamayanlar: list[OkunamayanDosya],
+    kismi: Sequence[tuple[str, KismiHata]] = (),
 ) -> GunKapsami:
-    """Günün kapsamı. `raporlar`: (dosya adı, okuma); `okunamayanlar`: (dosya adı, hata kodu, neden). Rapor yoksa KapsamHatasi."""
+    """Günün kapsamı. `raporlar`: (dosya adı, okuma); `okunamayanlar`: (dosya adı, hata kodu, neden); `kismi`: (dosya adı, çok hesaplı
+    belgede okunamayan hesap — T-122). Rapor yoksa KapsamHatasi."""
     rapor_adi, rapor, uyarilar = _gunun_raporu(tarih, raporlar)
     # Satırın okuma hatası kodu da taşınır (okuyucunun nedeni Türkçe; öteki dil kodun başlığını yazar — T-96)
     uyarilar += [Uyari.kalipli("rapor_satiri_okunamadi", {"dosya": rapor_adi, "satir": h.satir_no, "kod": h.kod}, neden=h.neden)
@@ -148,6 +168,7 @@ def kapsam_kur(
     # neden okunamadığını (Garanti döviz belgesi hareketsiz dönemde bakiye yazmıyor) görmek için dosyayı açmak gerekiyordu.
     # Dosyanın adı ve hatanın kodu değer olarak taşınır: Türkçe dışındaki dil ayrıntıyı bunlardan kurar (T-96, Uyari.kalipli).
     uyarilar += [Uyari.kalipli("okunamayan_dosya", {"dosya": ad, "kod": kod}, neden=neden) for ad, kod, neden in okunamayanlar]
+    uyarilar += [hesap_okunamadi_uyarisi(ad, hata) for ad, hata in kismi]  # T-122: dosya okundu, bir hesabı okunamadı
     liste = {h.iban for h in hesaplar}
     gunun_satirlari = [s for s in rapor.satirlar if s.tarih == tarih]
     disarida = sorted({s.iban for s in gunun_satirlari} | {b.ekstre.iban for b in ekstreler})

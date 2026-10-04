@@ -23,8 +23,10 @@ _ROL_ADI = re.compile(r"^[a-z_][a-z0-9_]{2,62}$")
 _YALNIZ_OKUNUR = ("sema_gocleri", "kurulum")
 # Yalnız eklenir: kanıt niteliğindeki kayıtlar. Dosyalar (kaynak belge) ve mutabakat sonuçları sonradan değiştirilemez;
 # sonuç değişecekse yeni çalıştırma yapılır (göç 0004). İşlem mutabakatı (T-42a, göç 0021): liste düzeyi sonuç, vadeli satır
-# sonuçları ve kredi / döviz beyanı — beyan geri alınınca da yeni satır eklenir (son satır geçerli).
-_YALNIZ_EKLENIR = ("denetim_kaydi", "dosya", "geri_gonderme", "mutabakat", "onay", "islem_listesi", "islem_mutabakati", "islem_beyani")
+# sonuçları ve kredi / döviz beyanı — beyan geri alınınca da yeni satır eklenir (son satır geçerli). Günü yeniden açma (T-106, göç
+# 0027): kim, ne zaman, hangi nedenle ve kapanış anındaki günün hâli — eski kapanışın kanıtı buna dayanır, değiştirilemez.
+_YALNIZ_EKLENIR = ("denetim_kaydi", "dosya", "geri_gonderme", "mutabakat", "onay", "islem_listesi", "islem_mutabakati", "islem_beyani",
+                   "gun_yeniden_acma")
 
 
 class YetkiHatasi(RuntimeError):

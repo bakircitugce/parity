@@ -62,6 +62,7 @@ def gecmis(bag: psycopg.Connection) -> list[GecmisEkstre]:
     return [GecmisEkstre(i, t, k, pb) for i, t, k, pb in bag.execute(
         "SELECT e.iban, e.tarih, e.kapanis, e.para_birimi FROM ekstre e "
         "WHERE EXISTS (SELECT 1 FROM gun_dosyasi g WHERE g.dosya_id = e.dosya_id) "
+        "AND e.bakiye_kaynagi <> 'hareketsiz_belge' "  # T-118: çözülmemiş yer tutucu (0) süreklilik geçmişine girmez
         "AND NOT EXISTS (SELECT 1 FROM gun_secimi s WHERE s.tarih = e.tarih AND s.iban = e.iban AND s.dosya_id <> e.dosya_id)").fetchall()]
     # Geçmiş şirketle süzülmez: bir IBAN tek şirketindir; öteki şirketin ekstresi bu şirketin hesabıyla zaten eşleşmez.
 
@@ -76,17 +77,31 @@ def en_eski_ekstre_tarihi(bag: psycopg.Connection, *, gun: Gun | None = None, do
                        (gun.sirket_id, gun.tarih)).fetchone()[0]
 
 
+def _acilislari_tamamla(bag: psycopg.Connection, okuma: RaporOkumasi, var: dict[int, int]) -> None:
+    """T-116: göç 0024'ten önce saklanmış rapor satırlarının açılışları (Begin Amount) boştur; aynı dosya sonraki çalıştırmada
+    yeniden okununca dolu okunan açılışlar YALNIZ boş alanlara yazılır — kapanış, eşleşme ve satır sırası değişmez (kanıt zinciri
+    aynı). Tekrar çalıştırılabilir: ikinci koşuda hiçbir satır değişmez. 🔴 Gerçek kutu (03.10): gün sıfırlanıp klasör yeniden
+    yüklense de aynı içerikli dosya bir kez saklandığı için eski satırlar kalıyor, standart Excel'in Begin sütunları boş çıkıyordu."""
+    for s in okuma.satirlar:
+        if s.satir_no in var and (s.sap_acilis is not None or s.tbase_acilis is not None):
+            bag.execute(
+                "UPDATE tbase_rapor_satiri SET sap_acilis = COALESCE(sap_acilis, %s), tbase_acilis = COALESCE(tbase_acilis, %s) "
+                "WHERE id = %s AND (sap_acilis IS NULL OR tbase_acilis IS NULL)", (s.sap_acilis, s.tbase_acilis, var[s.satir_no]))
+
+
 def raporu_sakla(bag: psycopg.Connection, dosya_id: int, okuma: RaporOkumasi, hesap_no: dict[str, int]) -> dict[int, int]:
     """Rapor satırlarını (bir kez) saklar; satır numarası → kayıt numarası."""
     var = dict(bag.execute("SELECT satir_no, id FROM tbase_rapor_satiri WHERE dosya_id = %s", (dosya_id,)).fetchall())
     if var:
+        _acilislari_tamamla(bag, okuma, var)
         return var
-    for s in okuma.satirlar:
+    for s in okuma.satirlar:  # açılışlar (göç 0024, T-116) kapanışlarla birlikte: standart Excel'in Begin sütunları buradan dolar
         var[s.satir_no] = bag.execute(
             "INSERT INTO tbase_rapor_satiri (dosya_id, satir_no, sirket_metni, banka_metni, sube_metni, sap_hesap_no, iban, tarih, "
-            "para_birimi, sap_kapanis, tbase_kapanis, hesap_id) VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s) RETURNING id",
+            "para_birimi, sap_kapanis, tbase_kapanis, hesap_id, sap_acilis, tbase_acilis) "
+            "VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s) RETURNING id",
             (dosya_id, s.satir_no, s.sirket[:200], s.banka[:200], s.sube[:200], s.sap_hesap_no[:50], s.iban, s.tarih, s.para_birimi,
-             s.sap, s.tbase, hesap_no.get(s.iban)),
+             s.sap, s.tbase, hesap_no.get(s.iban), s.sap_acilis, s.tbase_acilis),
         ).fetchone()[0]
     return var
 
@@ -97,15 +112,20 @@ def ekstreyi_sakla(bag: psycopg.Connection, dosya_id: int, sira: int, belge: Gun
     notu = belge.dogrulama.ozet()[:1000]
     var = bag.execute("SELECT id FROM ekstre WHERE dosya_id = %s AND sira = %s", (dosya_id, sira)).fetchone()
     if var:
-        bag.execute("UPDATE ekstre SET dogrulama = %s, dogrulama_notu = %s WHERE id = %s", (belge.dogrulama.sonuc, notu, var[0]))
+        if e.bakiye_kaynagi != "belge":  # T-118: kuraldan gelen bakiye bağlama bağlıdır (önceki gün sonradan yüklenmiş olabilir): yeniden çalıştırmada güncellenir
+            bag.execute("UPDATE ekstre SET dogrulama = %s, dogrulama_notu = %s, tarih = %s, acilis = %s, kapanis = %s, bakiye_kaynagi = %s, "
+                        "bakiye_kaynagi_tarihi = %s WHERE id = %s",
+                        (belge.dogrulama.sonuc, notu, e.tarih, e.acilis, e.kapanis, e.bakiye_kaynagi, e.bakiye_kaynagi_tarihi, var[0]))
+        else:
+            bag.execute("UPDATE ekstre SET dogrulama = %s, dogrulama_notu = %s WHERE id = %s", (belge.dogrulama.sonuc, notu, var[0]))
         return var[0]
     kaynak = Jsonb({ad: [k.satir, k.sutun] for ad, k in e.kaynaklar.items()})
     kimlik = bag.execute(
         "INSERT INTO ekstre (dosya_id, sira, hesap_id, iban, tarih, para_birimi, acilis, kapanis, hareket_sayisi, banka_borc_toplami, "
-        "banka_alacak_toplami, okuyucu, dogrulama, dogrulama_notu, kaynak) VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s) "
-        "RETURNING id",
+        "banka_alacak_toplami, okuyucu, dogrulama, dogrulama_notu, kaynak, bakiye_kaynagi, bakiye_kaynagi_tarihi) "
+        "VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s) RETURNING id",
         (dosya_id, sira, hesap_no.get(e.iban), e.iban, e.tarih, e.para_birimi, e.acilis, e.kapanis, len(e.hareketler),
-         e.banka_borc_toplami, e.banka_alacak_toplami, e.okuyucu, belge.dogrulama.sonuc, notu, kaynak),
+         e.banka_borc_toplami, e.banka_alacak_toplami, e.okuyucu, belge.dogrulama.sonuc, notu, kaynak, e.bakiye_kaynagi, e.bakiye_kaynagi_tarihi),
     ).fetchone()[0]
     for h in e.hareketler:
         bag.execute(

@@ -1,14 +1,17 @@
 """
 Son günler (T-19) — GET /api/gunler?adet=14
 
-Dosyası ya da çalıştırması olan son günler, yeniden eskiye: şirket, dosya sayısı, geçerli OK'ler, geçerli çalıştırmanın
-sonuç sayıları, kapanış ve sıradaki onay kademesi. Ana sayfa bununla "hangi gün ne durumda" listesini gösterir.
+Dosyası ya da çalıştırması olan son günler, yeniden eskiye: şirket, dosya sayısı, geçerli OK'ler (ikisi de varsa hazine ve
+muhasebe teyidi var — T-120, teyit.py), geçerli çalıştırmanın sonuç sayıları, kapanış ve sıradaki onay kademesi. Ana sayfa bununla
+"hangi gün ne durumda" listesini gösterir.
 Okuma adresidir; oturum açmış herkes görebilir. `adet` 1 ile 60 arasına çekilir.
 Şirket (T-36): X-Sirket / ?sirket=KOD söylenirse o şirketin günleri; söylenmezse kişinin görebildiği bütün şirketlerin günleri
 (aynı tarihte iki şirket iki ayrı satırdır).
 Satırı `gun_ozeti` kurar; ay sayfası da (T-87, ay_api.py) iş günlerini bununla kurar: iki ekran aynı kaynaktan. Ay sayfası
 `gun_ozeti_ve_onayi` ile satırın hesaplanırken okunan onay durumunu da alır (kapatan kişi oradan; onay_durumu gün başına ikinci
 kez sorgulanmaz — T-87 denetimi: kapalı günde +2 sorgu).
+Yeniden açılmış gün (T-106): gün kapanmamışsa ve daha önce yeniden açıldıysa satırda "yenidenAcildi": true (ekranın küçük işareti; durum
+yine olağan kuraldan — karşılaştırma yoksa "Karşılaştırmaya hazır", varsa teyit / onay bekliyor). Öteki günlerde alan yok (satır aynı).
 """
 
 from __future__ import annotations
@@ -20,6 +23,7 @@ from ..sirketler import Sirket, gorunen_sirketler
 from ..veritabani import baglanti
 from .gun import Gun
 from .gun_durumu import gecerli_oklar, gun_kapali_mi
+from .kapanislar import son_yeniden_acma
 from .onaylar import onay_durumu
 from .sorgular import calisma_ozeti
 
@@ -32,12 +36,15 @@ def gun_ozeti_ve_onayi(bag: psycopg.Connection, gun: Gun) -> tuple[dict[str, obj
     ozet = calisma_ozeti(bag, gun)
     onay = onay_durumu(bag, int(ozet["id"])) if ozet else None  # type: ignore[arg-type]
     dosya = bag.execute("SELECT count(*) FROM gun_dosyasi WHERE sirket_id = %s AND tarih = %s", (gun.sirket_id, gun.tarih)).fetchone()[0]
-    return {
+    satir: dict[str, object] = {
         **gun.disari(), "dosyaSayisi": dosya, "oklar": sorted(gecerli_oklar(bag, gun)),
         "calisma": {"id": ozet["id"], "baslatildi": ozet["baslatildi"], "sayilar": ozet["sayilar"]} if ozet else None,
         "kapali": gun_kapali_mi(bag, gun),
         "siradaki": onay["siradaki"] if onay else None,
-    }, onay
+    }
+    if not satir["kapali"] and son_yeniden_acma(bag, gun) is not None:  # T-106: yeniden açılmış, henüz kapanmamış gün — açık iş
+        satir["yenidenAcildi"] = True
+    return satir, onay
 
 
 def gun_ozeti(bag: psycopg.Connection, gun: Gun) -> dict[str, object]:

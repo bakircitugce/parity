@@ -6,6 +6,9 @@ OK ve onay adresleri (T-16). Gün = şirket + tarih (T-36; şirket X-Sirket baş
   POST   /api/gunler/{tarih}/onay         {aciklama?}                        sıradaki kademede onaylar (o rol)
 
 OK, o anki günün dosya özetleriyle kaydedilir. Kapalı günde (son onay verilmiş) OK kaydedilemez, geri alınamaz.
+T-120: OK artık "hazine ve muhasebeden bilgi aldım" teyididir; ekran tek tık yolu kullanır (teyit_api.py: iki ekip tek işlemde,
+nereden Teams / E-posta). Bu iki OK ucu eski kurulum betikleri ve testler için çalışmaya devam eder; yazdıkları satır aynı tablodadır,
+iki ekibin OK'si geçerliyse teyit vardır. OK karşılaştırmanın ön şartı DEĞİLDİR (calistirma.py); günü kapatan ilk onayın şartıdır.
 """
 
 from __future__ import annotations

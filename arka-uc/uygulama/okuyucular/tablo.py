@@ -41,11 +41,14 @@ _ISO_TARIH = re.compile(r"(\d{4})-(\d{2})-(\d{2})")
 
 class OkumaHatasi(ValueError):
     """Dosya ya da hücre okunamadı. `kod`: dosya · baslik · tutar · tarih · formul · deger · bakiye_yok (belge kapanış yazmıyor) ·
-    vade_gunu (T-Base vadeli listesinde başka güne ait satır). Her kodun iki dilde başlığı aciklama_uyari.OKUMA_HATASI'nda."""
+    vade_gunu (T-Base vadeli listesinde başka güne ait satır). Her kodun iki dilde başlığı aciklama_uyari.OKUMA_HATASI'nda.
+    `satir`: hatanın belgedeki satırı, biliniyorsa (T-122: çok hesaplı belgede okunamayan hesabın uyarısı "hangi satır" der); okuyucu
+    vermezse None — cümle (`mesaj`) satırı zaten söylüyor olabilir."""
 
-    def __init__(self, kod: str, mesaj: str) -> None:
+    def __init__(self, kod: str, mesaj: str, satir: int | None = None) -> None:
         super().__init__(mesaj)
         self.kod = kod
+        self.satir = satir
 
 
 class _Hesaplanmamis:

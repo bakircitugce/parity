@@ -6,7 +6,9 @@ Satırlar (pdf_metin duzen=True): "Hesap Hareketleri  gg/aa/yyyy", "IBAN : TR…
 "VKN : …", "Şube : …", "Tarih Aralığı : gg/aa/yyyy - gg/aa/yyyy", "Hareket Tipi : Tümü", başlık "İşlem Tarihi Kanal* İşlem Açıklaması Tutar
 Bakiye", "DEVREDEN BAKİYE ###,###.##" (açılış), hareket satırları "gg/aa/yyyy ŞB açıklama ±tutar bakiye" (İngilizce yazım) + açıklamanın devam
 satırı ("Al.Hs:… Şube"), dipnot "Bu doküman bilgi amaçlı…", "*ŞB: Şube …", "Sayfa: 1/1".
-- IBAN açık ve sağlamalı. Para birimi "Hesap Adı"nın ilk sözcüğü (TL → TRY). Dönem ortak kural (ekstre.donem_gunu).
+- IBAN açıksa sağlamalı; maskeliyse (ay sonu seti: "Iban TR** 9999 9*** **** **** 0010 01") yıldızlı yazım hesap kimliği olur,
+  hesaba bağlama T-48 deseni + banka ipucu QNB + para birimiyle. Para birimi "Hesap Adı"nın ilk sözcüğü (TL → TRY). Dönem ortak
+  kural (ekstre.donem_cozumu; ay boyu dönem son gününe, T-115).
 - Açılış DEVREDEN BAKİYE; kapanış son hareketin bakiyesi, hareketsizse açılış; zincir açılıştan. 🔴 Hareketsiz gerçek örnek yok.
 - Tanınmayan tablo satırı OKUNAMADI (tutar çifti taşıyan ama tarihle başlamayan satır); devam satırı açıklamaya eklenir.
 - Kaynak: satır = sayfadaki satır, sütun = sayfa. Banka ipucu "QNB".
@@ -18,16 +20,20 @@ import re
 from datetime import date
 
 from .. import iban, para
-from .ekstre import Ekstre, Hareket, Kaynak, bakiye_zincirini_denetle, donem_gunu
+from ..eslesme import normalle
+from .ekstre import Ekstre, Hareket, Kaynak, bakiye_zincirini_denetle, donem_cozumu
 from .pdf_metin import Satir, duz_yazi
 from .tablo import OkumaHatasi
 
 AD, SURUM = "qnb_pdf", 1
 BANKA, BANKA_KODU = "QNB", "QNB"
 _TUTAR = r"[+-]?\d{1,3}(?:,\d{3})*\.\d{2}"
-_IBAN = re.compile(r"IBAN\s*:\s*([A-Z]{2}\d{2}[\dA-Z]{10,30})")
-_HESAP_ADI = re.compile(r"hesap adi\s*:\s*([a-z]{2,3})\b")
-_DONEM = re.compile(r"tarih araligi\s*:\s*(\d{2})/(\d{2})/(\d{4})\s*-\s*(\d{2})/(\d{2})/(\d{4})")
+# 🔴 Ay sonu seti (T-115, 30.04–31.07): banka hesap başına MASKELİ belge de gönderiyor — "Iban TR** 9999 9*** **** **** 0010 01"
+# (küçük harf etiket, iki nokta yok, boşluklu, yıldızlı; banka kodu ve hesabın başı/sonu görünür), "Hesap Adı USD Vadesiz Hesap" (iki nokta yok), ": 30/06/2026 - 30/06/2026Tarih
+# Aralığı" (değer etiketin önünde). Etiketler iki noktasız da tanınır; maskeli IBAN hesap kimliği olur (T-48 deseni + banka ipucu).
+_IBAN = re.compile(r"\b[Ii][Bb][Aa][Nn]\s*:?\s*([A-Z]{2}[\dA-Z*]{2}(?:\s?[\dA-Z*]{1,4})+)(?![\dA-Za-z*])")
+_HESAP_ADI = re.compile(r"hesap adi\s*:?\s*([a-z]{2,3})\b")
+_TARIH_CIFTI = re.compile(r"(\d{2})/(\d{2})/(\d{4})\s*-\s*(\d{2})/(\d{2})/(\d{4})")
 _DEVIR = re.compile(rf"devreden bakiye\s+({_TUTAR})\s*$")
 _HAREKET = re.compile(rf"^\s*(\d{{2}})/(\d{{2}})/(\d{{4}})\s+(\S+)\s+(.*?)\s+({_TUTAR})\s+({_TUTAR})\s*$")
 _TUTAR_CIFTI = re.compile(rf"{_TUTAR}\s+{_TUTAR}\s*$")
@@ -58,10 +64,14 @@ class QnbPdf:
         iban_yeri = next(((s, e) for s in satirlar if (e := _IBAN.search(s.metin))), None)
         if iban_yeri is None:
             raise OkumaHatasi("deger", "'IBAN :' bulunamadı")
-        try:
-            hesap = iban.dogrula(iban_yeri[1].group(1))
-        except iban.IbanHatasi as hata:
-            raise OkumaHatasi("deger", f"IBAN okunamadı ({hata.kod})") from None
+        yazim = normalle(iban_yeri[1].group(1))
+        if "*" in yazim:
+            hesap, hesap_no = "", yazim  # maskeli IBAN: hesaba bağlama desen + banka ipucu + para birimiyle (eslesme.py)
+        else:
+            try:
+                hesap, hesap_no = iban.dogrula(yazim), ""
+            except iban.IbanHatasi as hata:
+                raise OkumaHatasi("deger", f"IBAN okunamadı ({hata.kod})") from None
         pb_yeri = next(((s, e) for s in satirlar if (e := _HESAP_ADI.search(duz_yazi(s.metin)))), None)
         if pb_yeri is None:
             raise OkumaHatasi("deger", "para birimi bulunamadı ('Hesap Adı : TL Vadesiz Hesap' beklenir)")
@@ -69,14 +79,12 @@ class QnbPdf:
             para_birimi = para.para_birimi_kodu(pb_yeri[1].group(1))
         except para.TutarHatasi as hata:
             raise OkumaHatasi("deger", str(hata)) from None
-        donem = next(((s, e) for s in satirlar if (e := _DONEM.search(duz_yazi(s.metin)))), None)
+        donem = next(((s, e) for s in satirlar if "tarih araligi" in duz_yazi(s.metin) and (e := _TARIH_CIFTI.search(s.metin))), None)
         if donem is None:
             raise OkumaHatasi("tarih", "'Tarih Aralığı : gg/aa/yyyy - gg/aa/yyyy' bulunamadı")
         g = donem[1].groups()
         bas, son = date(int(g[2]), int(g[1]), int(g[0])), date(int(g[5]), int(g[4]), int(g[3]))
-        tarih = donem_gunu(bas, son)
-        if tarih is None:
-            raise OkumaHatasi("tarih", f"dönem birden çok günü kapsıyor ({bas.isoformat()} - {son.isoformat()}); ekstrenin hangi güne ait olduğu tahmin edilmez")
+        tarih, donem_basi = donem_cozumu(bas, son)  # ay boyu dönem (01/07 - 31/07): dönemin son günü (T-115)
         acilis, acilis_kaynak, hareketler = self._tablo(satirlar)
         bakiye_zincirini_denetle(hareketler, acilis)  # type: ignore[arg-type]
         kapanis = hareketler[-1].bakiye if hareketler else acilis
@@ -85,6 +93,7 @@ class QnbPdf:
         return [Ekstre(
             okuyucu=f"{AD}/{SURUM}", banka=BANKA, iban=hesap, tarih=tarih, para_birimi=para_birimi, acilis=acilis, kapanis=kapanis,  # type: ignore[arg-type]
             hareketler=tuple(hareketler), banka_borc_toplami=None, banka_alacak_toplami=None, kaynaklar=kaynaklar, banka_kodu=BANKA_KODU,
+            hesap_no=hesap_no, donem_basi=donem_basi,
         )]
 
     @staticmethod

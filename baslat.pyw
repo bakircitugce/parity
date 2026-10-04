@@ -122,6 +122,37 @@ def paket_bilgisi() -> dict:
     return _json_oku(UYGULAMA / "kurulum.json")
 
 
+TEMIZ_BASLANGIC = "temiz_baslangic.json"  # veri/ayar altında: bu veri klasöründe hangi temiz başlangıç uygulandı
+
+
+def temiz_baslangic(paket: dict, veri: Path, simdi: datetime) -> Path | None:
+    """Kurulumun istediği BİR KERELİK temiz başlangıç (ürün sahibi 04.10.2026: yeni özellikler eski denemelerle karışmasın, kafa
+    karışmasın). kurulum.json'daki `temiz_baslangic` kimliği bu veri klasöründe henüz uygulanmadıysa eski veri klasörü SİLİNMEDEN
+    yanına taşınır (<kök>\\veri_eski_<zaman>: veritabanı, yedekler, günlükler olduğu gibi) ve Parity ilk günkü gibi açılır (ilk kurulum
+    ekranı, yeni veritabanı). Kimlik yeni veri klasörüne yazılır: aynı kimlik bir daha taşımaz; veri klasörü yoksa ya da boşsa yalnız
+    kimlik yazılır (ilk kurulum). Taşıma aynı diskte tek adımdır: Parity ya da veritabanı açıksa (açık dosya) OSError yükselir ve
+    hiçbir şey değişmez — çağıran günlüğe yazar, eski veriyle açar, sonraki açılışta yeniden dener. Taşındıysa yeni yeri döner."""
+    kimlik = str(paket.get("temiz_baslangic") or "").strip()
+    if not kimlik or _json_oku(veri / "ayar" / TEMIZ_BASLANGIC).get("kimlik") == kimlik:
+        return None
+    tasinan = None
+    if veri.is_dir() and any(veri.iterdir()):
+        tasinan = veri.parent / f"veri_eski_{simdi:%Y%m%d_%H%M%S}"
+        veri.rename(tasinan)
+    _json_yaz(veri / "ayar" / TEMIZ_BASLANGIC, {"kimlik": kimlik, "tarih": simdi.isoformat(timespec="seconds"),
+                                                "tasinan": tasinan.name if tasinan else ""})
+    return tasinan
+
+
+def karsilama_metni(veri: Path) -> str:
+    """İlk kurulum ekranının açıklaması; temiz başlangıçla gelindiyse eski verinin silinmediğini ve yerini söyler."""
+    tasinan = _json_oku(veri / "ayar" / TEMIZ_BASLANGIC).get("tasinan")
+    if tasinan:
+        return (f"Yeni sürüm temiz başlıyor. Eski denemeleriniz silinmedi: {veri.parent / tasinan} klasöründe duruyor. Kendinize bir "
+                "şifre belirleyin; Parity'ye bu şifreyle gireceksiniz. Sonra hesap listesini yeniden yükleyin.")
+    return "Parity bu bilgisayarda ilk kez açılıyor. Kendinize bir şifre belirleyin; Parity'ye bu şifreyle gireceksiniz."
+
+
 def surum() -> str:
     try:
         return (UYGULAMA / "surum.txt").read_text(encoding="utf-8").splitlines()[0].strip()
@@ -293,6 +324,38 @@ def yedek_al(gizli: dict, kapi: int, tur: str) -> Path:
 
 # ---------------------------------------------------------------- sunucu
 
+# T-135 sabah tek tuş: kurulum.json anahtarı → uygulamanın ortam değişkeni (arka-uc/uygulama/ayarlar.py)
+_SABAH_ORTAMI = (("posta_kaynagi", "POSTA_KAYNAGI"), ("outlook_posta_kutusu", "OUTLOOK_POSTA_KUTUSU"), ("outlook_klasoru", "OUTLOOK_KLASORU"),
+                 ("posta_klasoru", "POSTA_KLASORU"), ("posta_pencere_baslangic", "POSTA_PENCERE_BASLANGIC"),
+                 ("posta_pencere_bitis", "POSTA_PENCERE_BITIS"), ("posta_pencere_bitis_gunu", "POSTA_PENCERE_BITIS_GUNU"))
+
+
+# Kurulumda açılan özellikler: tohum → kurulum.json → sunucunun ortamı. Uygulamada hepsi varsayılan KAPALI (AGENTS kural 8); tohumda
+# açık olan bu kurulumda açılır. Ürün sahibi 04.10.2026: Tuğçe'nin kurulumunda toplu yükleme, rakamın yeri, tekrar eden fark ve eksik
+# ekstre e-postası açık gelsin. Ortam adları uygulamanın okuduğu adlardır (arka-uc/uygulama/ayarlar.py).
+OZELLIK_ORTAMI = (("islem_mutabakati", "ISLEM_MUTABAKATI"),  # T-42 vadeli / kredi / döviz
+                  ("toplu_yukleme", "TOPLU_YUKLEME"),  # T-127 klasörden toplu yükleme + renkli takvim
+                  ("kaynak_gosterimi", "KAYNAK_GOSTERIMI"),  # T-132 rakamın yeri
+                  ("tekrar_eden_fark", "TEKRAR_EDEN_FARK"),  # T-133 tekrar eden fark
+                  ("eksik_ekstre_taslagi", "EKSIK_EKSTRE_TASLAGI"))  # T-134 eksik ekstre e-posta taslağı
+
+
+def ozellik_ortami(paket: dict) -> dict[str, str]:
+    """Kurulumda açık özelliklerin ortam değişkenleri; tohumda olmayan ya da kapalı olan yazılmaz (uygulamanın varsayılanı: kapalı)."""
+    return {ad: "true" for anahtar, ad in OZELLIK_ORTAMI if paket.get(anahtar)}  # eski satırlar gibi: doğru sayılan değer açar
+
+
+def sabah_ortami(paket: dict, veri: Path) -> dict[str, str]:
+    """Sabah tek tuşun ortam değişkenleri: kapalıysa hiçbiri (uygulama varsayılanı kapalı). Açıksa gün klasörlerinin kökü tohumdan, yoksa
+    <kök>\\veri\\gunler (veri kaldırmada ve güncellemede korunur); öteki ayarlar yalnız tohumda verildiyse (verilmeyen uygulamanın
+    varsayılanı: Outlook, kişinin gelen kutusu, 00:00 → ertesi mutabakat günü 12:00)."""
+    if not paket.get("sabah_tek_tus"):
+        return {}
+    ortam = {"SABAH_TEK_TUS": "true", "GUN_KLASORU_KOKU": str(paket.get("gun_klasoru_koku") or (veri / "gunler"))}
+    ortam.update({ad: str(paket[anahtar]) for anahtar, ad in _SABAH_ORTAMI if paket.get(anahtar) not in (None, "")})
+    return ortam
+
+
 class Sunucu:
     def __init__(self) -> None:
         self.surec: subprocess.Popen | None = None
@@ -306,8 +369,11 @@ class Sunucu:
               "ARAYUZ_KLASORU": str(UYGULAMA / "ekran"), "MARKA_KLASORU": str(UYGULAMA / "marka"),
               "TESSERACT_KOMUTU": str(UYGULAMA / "tesseract" / "tesseract.exe"),
               "TESSDATA_PREFIX": str(UYGULAMA / "tesseract" / "tessdata")}
-        if paket_bilgisi().get("islem_mutabakati"):  # T-42 vadeli/kredi/döviz: uygulamada varsayılan kapalı; bu kurulumda açık
-            ek["ISLEM_MUTABAKATI"] = "true"
+        paket = paket_bilgisi()
+        ek.update(ozellik_ortami(paket))  # T-42, T-127, T-132, T-133, T-134: uygulamada varsayılan kapalı; tohumda açıksa bu kurulumda açık
+        if paket.get("standart_arsiv_baglantisi"):  # T-116 standart Excel'de "Attachment File" köprüsü (kurumun arşiv klasörü); yoksa köprü yok
+            ek["STANDART_ARSIV_BAGLANTISI"] = str(paket["standart_arsiv_baglantisi"])
+        ek.update(sabah_ortami(paket, VERI))  # T-135 sabah tek tuş: uygulamada varsayılan kapalı; tohumda açıksa ayarlarıyla
         if ilk_sifre:  # yalnız ilk açılışta: hiç kullanıcı yokken uygulama ilk yöneticiyi bu şifreyle açar
             ek.update({"ILK_YONETICI_KULLANICI": YONETICI, "ILK_YONETICI_SIFRE": ilk_sifre})
         cikti = open(GUNLUK / "sunucu.log", "ab")
@@ -672,8 +738,7 @@ def pencere(kilit) -> None:  # type: ignore[no-untyped-def]
     def ilk_kurulum_ekrani(yalniz_sifre: bool = False) -> None:
         paket = paket_bilgisi()
         temizle()
-        baslik("Parity'ye hoş geldiniz", "Parity bu bilgisayarda ilk kez açılıyor. Kendinize bir şifre belirleyin; "
-               "Parity'ye bu şifreyle gireceksiniz." if not yalniz_sifre else "Kurulumu tamamlamak için şifrenizi yazın.")
+        baslik("Parity'ye hoş geldiniz", karsilama_metni(VERI) if not yalniz_sifre else "Kurulumu tamamlamak için şifrenizi yazın.")
         alanlar = ttk.Frame(govde)
         alanlar.pack(anchor="w", fill="x")
         degerler: dict[str, tk.StringVar] = {}
@@ -828,8 +893,16 @@ def sessiz(kilit) -> int:  # type: ignore[no-untyped-def]
 
 
 def main() -> int:
+    try:  # günlük dosyası açılmadan ÖNCE: açık dosya veri klasörünün taşınmasını engellerdi
+        tasinan, ertelenen = temiz_baslangic(paket_bilgisi(), VERI, datetime.now()), None
+    except OSError as hata:  # Parity / veritabanı açık ya da dosya kilitli: eski veriyle açılır, sonraki açılışta yeniden denenir
+        tasinan, ertelenen = None, hata
     _gunlugu_kur()
     gunluk.info("başlatıcı açıldı (sürüm %s, kök %s)", surum(), KOK)
+    if tasinan is not None:
+        gunluk.info("temiz başlangıç: eski veri klasörü silinmeden taşındı → %s", tasinan)
+    if ertelenen is not None:
+        gunluk.warning("temiz başlangıç ertelendi (eski veri klasörü taşınamadı; sonraki açılışta yeniden denenecek): %s", ertelenen)
     kilit = kilit_al()
     if kilit is None:  # zaten açık: yalnız tarayıcıyı aç
         kapi = ayarlar().get("sunucu_kapisi")

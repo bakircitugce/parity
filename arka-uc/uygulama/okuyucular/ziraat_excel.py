@@ -7,7 +7,8 @@ Düzen (satır = "Etiket | Değer"): "MÜŞTERİ VADESİZ MEVDUAT EKSTRESİ", "K
 maskeli: TR…****… → hesap kimliği, T-48 deseni + banka ipucu ZIRAAT), "Müşteri/Hesap No", "Dönem" ("06.08.2026-06.08.2026"),
 "Döviz Cinsi" ("TRY"), "Adres"; sonra "İşlemler", başlık "Tarih · Fiş No · Tutar · Bakiye · Açıklama", "Devir Bakiye" satırı (açılış =
 bakiye hücresi), hareket satırları (🔴 gerçek hareketli örnek yok: sütun sırası başlıktan; zincir denetlenir), dipnot.
-- Dönem kuralı ortak (ekstre.donem_gunu): aynı gün / ertesi gün / hafta sonuna uzanan → başladığı gün; başka çok günlü OKUNAMADI.
+- Dönem kuralı ortak (ekstre.donem_cozumu): aynı gün / ertesi gün / hafta sonuna uzanan → başladığı gün; ay boyu dönem → dönemin son
+  günü, dönem başı ekstrede durur (T-115; eskiden OKUNAMADI).
 - Kapanış = son hareketin bakiyesi, hareketsizse Devir Bakiye. Sayı hücreleri Excel'in ham yazımından kesin (tablo.HamSayi); metin
   tutarlar Türkçe yazım. Bankanın toplamları yok. Banka bu dosyayı openpyxl'in açamadığı sade bir SpreadsheetML olarak yazar:
   tablo.py'nin yalın xlsx okuyucusu devreye girer.
@@ -19,7 +20,7 @@ import re
 from datetime import date
 
 from .. import iban, para
-from .ekstre import Ekstre, Hareket, Kaynak, bakiye_zincirini_denetle, donem_gunu
+from .ekstre import Ekstre, Hareket, Kaynak, bakiye_zincirini_denetle, donem_cozumu
 from .tablo import OkumaHatasi, bos_mu, etiket_yazimi, metin, tarih_hucresi, tutar_hucresi
 
 AD, SURUM = "ziraat_excel", 1
@@ -56,16 +57,14 @@ def _tarih(yazi: str) -> date:
         raise OkumaHatasi("tarih", f"tarih geçersiz: '{yazi[:20]}'") from None
 
 
-def _donem(hucre: object) -> date:
+def _donem(hucre: object) -> tuple[date, date | None]:
+    """(gün, dönem başı) — ay boyu dönem (01.08.2026-31.08.2026, T-115) dönemin son gününe."""
     yazi = metin(hucre)
     tarihler = _TARIH.findall(yazi)
     if len(tarihler) < 2:
         raise OkumaHatasi("tarih", f"'Dönem' okunamadı: '{yazi[:30]}' (beklenen '06.08.2026-06.08.2026')")
     bas, son = (date(int(y), int(a), int(g)) for g, a, y in tarihler[:2])
-    gun = donem_gunu(bas, son)
-    if gun is None:
-        raise OkumaHatasi("tarih", f"dönem birden çok günü kapsıyor ({bas.isoformat()} - {son.isoformat()}); ekstrenin hangi güne ait olduğu tahmin edilmez")
-    return gun
+    return donem_cozumu(bas, son)
 
 
 def _tutar(hucre: object, ne: str) -> object:
@@ -102,7 +101,7 @@ class ZiraatExcel:
             para_birimi = para.para_birimi_kodu(metin(etiket["para_birimi"][1]))
         except para.TutarHatasi as hata:
             raise OkumaHatasi("deger", str(hata)) from None
-        tarih = _donem(etiket["donem"][1])
+        tarih, donem_basi = _donem(etiket["donem"][1])
         acilis, acilis_kaynak, hareketler = self._tablo(satirlar)
         bakiye_zincirini_denetle(hareketler, acilis)
         kapanis = hareketler[-1].bakiye if hareketler else acilis
@@ -111,6 +110,7 @@ class ZiraatExcel:
         return [Ekstre(
             okuyucu=f"{AD}/{SURUM}", banka=BANKA, iban=hesap, tarih=tarih, para_birimi=para_birimi, acilis=acilis, kapanis=kapanis,  # type: ignore[arg-type]
             hareketler=tuple(hareketler), banka_borc_toplami=None, banka_alacak_toplami=None, kaynaklar=kaynaklar, hesap_no=hesap_no, banka_kodu=BANKA_KODU,
+            donem_basi=donem_basi,
         )]
 
     @staticmethod

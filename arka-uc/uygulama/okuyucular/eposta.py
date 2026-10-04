@@ -208,15 +208,28 @@ def _html_metni(html: str) -> str:
     return ayristirici.metin()
 
 
-def _ekler(ole: olefile.OleFileIO, kodlama: str) -> tuple[list[Ek], list[str]]:
+def _ekler(ole: olefile.OleFileIO, kodlama: str, kok: str = "", derinlik: int = 0) -> tuple[list[Ek], list[str]]:
+    """`kok` altındaki (boş: mesajın kendisi) ek depoları. Yöntem 5 = iletilen/gömülü mesaj: ekleri `__substg1.0_3701000D` alt deposunda,
+    aynı yapıyla — 🔴 gerçek HSBC 16.06 (T-117): MT940 dosyaları iletilen mesajın içindeydi, "gömülü nesne" diye atlanıyordu. En çok 3 kat
+    (iletilenin iletileni); gömülü OLE nesnesi (yöntem 6) yine atlanır."""
     ekler: list[Ek] = []
     atlananlar: list[str] = []
-    depolar = sorted({yol[0] for yol in ole.listdir(streams=True, storages=True) if yol[0].startswith("__attach_version1.0_#")})
+    seviye = kok.count("/")
+    depolar = sorted({"/".join(yol[: seviye + 1]) for yol in ole.listdir(streams=True, storages=True)
+                      if len(yol) > seviye and "/".join(yol[:seviye]) + ("/" if seviye else "") == kok and yol[seviye].startswith("__attach_version1.0_#")})
     for depo in depolar:
         on_ek = f"{depo}/"
-        ad = _metin(ole, on_ek, 0x3707, kodlama) or _metin(ole, on_ek, 0x3704, kodlama) or depo
+        ad_ham = _metin(ole, on_ek, 0x3707, kodlama) or _metin(ole, on_ek, 0x3704, kodlama)
+        ad = ad_ham or depo.rsplit("/", 1)[-1]
         yontem = _tam_sayi(_sabit_ozellikler(ole, f"{on_ek}__properties_version1.0", 8), 0x3705)
         icerik = _ikili(ole, on_ek, 0x3701)
+        if yontem == 5 and derinlik < 3:
+            ic_ekler, ic_atlananlar = _ekler(ole, kodlama, f"{on_ek}__substg1.0_3701000D/", derinlik + 1)
+            ekler += ic_ekler
+            atlananlar += ic_atlananlar
+            if not ic_ekler and not ic_atlananlar:
+                atlananlar.append(f"{ad_ham or 'iletilen e-posta'}: iletilen e-postada ek yok")
+            continue
         if yontem not in (None, 1) or icerik is None:
             atlananlar.append(f"{ad}: gömülü nesne ya da içeriksiz ek (yöntem {yontem})")
             continue

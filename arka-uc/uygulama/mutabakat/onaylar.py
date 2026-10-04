@@ -16,6 +16,13 @@
 - Ay sonu kuralı (T-87): ay sonu gününde zincirin SON onayı, bütün hesaplar denk değilse verilmez (409 ay_sonu_acik_hesap;
   ay_sonu.py). Denetim kilitten, "görülen çalıştırma"dan, rol ve aynı-kişi denetiminden SONRA gelir: sayı ekranda görülen
   çalıştırmaya aittir, yetkisiz kişi 409 değil 403 görür. Ara kademeler engellenmez; ret denetim kaydına yazılmaz.
+- Ay sonunda işlem mutabakatı (T-107, Tuğçe 30.09 "her zaman, talimat ve T-Base tutmalı"): bakiye kuralından hemen SONRA, aynı yerde,
+  işlem mutabakatı açıkken vadeli OK olmayan satır (409 ay_sonu_acik_islem) ya da kontrol edilmemiş vadeli / kredi / döviz
+  (409 ay_sonu_islem_kontrol_edilmedi) son onayı durdurur — ay_sonu_islem.py; tek 409 döner, ilk tutan.
+- Hazine ve muhasebe teyidi (T-120, ürün sahibi 03.10): zincirin İLK onayı (tek kademede "Günü kapat") teyit yoksa verilmez (409
+  teyit_eksik; teyit.py). Denetim rol ve aynı-kişi denetiminden SONRA (yetkisiz kişi 403 görür), ay sonu kuralından ÖNCE gelir
+  (tek kademede ilk adım son adımdır: önce teyit sorulur). Sonraki kademeler ilk adımdan sonra gelir, ayrıca denetlenmez: teyit
+  geri alınırsa gün bozulur (geçerli sonuç onaylarıyla düşer — teyit.teyit_geri_al). Ret denetim kaydına yazılmaz.
 """
 
 from __future__ import annotations
@@ -26,8 +33,10 @@ from .. import denetim
 from ..hatalar import UygulamaHatasi
 from ..kullanicilar import Kullanici
 from .ay_sonu import ay_sonu_kapanisini_denetle
+from .ay_sonu_islem import ay_sonu_islem_kapanisini_denetle
 from .gun import Gun
 from .gun_durumu import gecerli_calisma, gunu_kilitle
+from .teyit import teyidi_denetle
 
 KADEMELER = ("hazirlayan", "kontrol", "onaylayan")
 TEK_KADEME = ("hazirlayan",)
@@ -74,8 +83,11 @@ def onayla(bag: psycopg.Connection, gun: Gun, kullanici: Kullanici, aciklama: st
         raise UygulamaHatasi(403, "yetki_yok", f"Sıradaki onay '{siradaki}' rolündedir")
     if any(v["kullaniciAdi"] == kullanici.kullanici_adi for v in durum["verilen"]):  # type: ignore[union-attr]
         raise UygulamaHatasi(409, "ayni_kisi", "Aynı kişi iki kademeyi onaylayamaz")
+    if siradaki == durum["kademeler"][0]:  # type: ignore[index]  # T-120: zincirin ilk adımı (tek kademede "Günü kapat") teyit ister
+        teyidi_denetle(bag, gun)
     if siradaki == durum["kademeler"][-1]:  # type: ignore[index]  # T-87: günü kapatacak onay ay sonu kuralına bağlı
         ay_sonu_kapanisini_denetle(bag, gun)
+        ay_sonu_islem_kapanisini_denetle(bag, gun)  # T-107: önce bakiye, sonra işlem; ilk tutan 409 döner
     bag.execute("INSERT INTO onay (calisma_id, kademe, onaylayan_id, aciklama) VALUES (%s, %s, %s, %s)",
                 (calisma, siradaki, kullanici.id, aciklama.strip()[:1000]))
     denetim.yaz(bag, "onay_verildi", kullanici_id=kullanici.id, kullanici_adi=kullanici.kullanici_adi, nesne=f"calisma:{calisma}",

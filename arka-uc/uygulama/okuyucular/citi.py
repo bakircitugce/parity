@@ -11,7 +11,8 @@ belge tarihi değil), tablo başlığı "Booking dd  Transaction Description  Va
 - IBAN maskeli: `iban` boş, `hesap_no` = maske yıldızla ("************************16"); hesaba bağlama T-48 deseniyle ve
   `banka_kodu` "CITI" ipucuyla (hesap listesinde banka kodu CITI ya da adında "citi"): aynı bankanın aynı para birimindeki
   hesaplarından son 2 hanesi uyan TEK hesap; yoksa/çoksa insana düşer. Maskesiz gelirse sağlaması denetlenir.
-- Tarih "Statement Date" (gg.aa.yy → 20yy); açılış/kapanış OPEN/CLOS.BALANCE satırlarından; bankanın toplamları "N Debits X" /
+- Tarih CLOS.BALANCE satırının günü (gg.aa.yy → 20yy; "Statement Date" son kesim tarihidir, ay sonunda daha eski olabilir —
+  T-115); açılış/kapanış OPEN/CLOS.BALANCE satırlarından; bankanın toplamları "N Debits X" /
   "N Credits Y" (sayı + tutar) → doğrulamada hareketlerle karşılaştırılır; sayı okunan hareket sayısıyla tutmazsa OKUNAMADI.
 - Hareket satırı "gg.aa.yy açıklama gg.aa.yy ±tutar" (kayıt tarihi, açıklama, valör, tutar; borç eksi) 🔴 gerçek hareketli örnek
   yok: tahmin; işaret kuralı yanlışsa Debits/Credits toplamları tutmaz → OKUNAMADI (sessiz yanlış okuma yok). OPEN ile CLOS
@@ -122,10 +123,15 @@ class CitiPdf:
         for ad, yer, sayi in (("Debits", borc, sum(1 for h in hareketler if h.tutar < 0)), ("Credits", alacak, sum(1 for h in hareketler if h.tutar > 0))):
             if yer is not None and int(yer[2].group(1)) != sayi:
                 raise OkumaHatasi("deger", f"'{ad}' sayısı {yer[2].group(1)}, okunan hareket satırı {sayi}: tablo eksik ya da işaret kuralı farklı")
+        # 🔴 Ay sonu seti 31.05.2026 (T-115): "Hesap Kesim Tarihi" 26.05 (son kesim), CLOS.BALANCE satırı 31.05 — bakiye o güne kadar
+        # geçerlidir; ekstre kapanış satırının gününe yazılır, kesim tarihine değil (yoksa 31.05'in belgesi "başka gün" olurdu).
+        tarih = _tarih(kapanis_yeri[2].group(1))
+        if tarih < _tarih(kesim[2].group(1)):
+            raise OkumaHatasi("tarih", f"'CLOS.BALANCE' satırının tarihi ({kapanis_yeri[2].group(1)}) 'Statement Date'ten ({kesim[2].group(1)}) önce")
         return [Ekstre(
-            okuyucu=f"{AD}/{SURUM}", banka=BANKA, iban=hesap, tarih=_tarih(kesim[2].group(1)), para_birimi=para_birimi, acilis=acilis,
+            okuyucu=f"{AD}/{SURUM}", banka=BANKA, iban=hesap, tarih=tarih, para_birimi=para_birimi, acilis=acilis,
             kapanis=kapanis, hareketler=tuple(hareketler), banka_borc_toplami=borc_toplami, banka_alacak_toplami=alacak_toplami,
-            kaynaklar={"iban": _kaynak(iban_yeri[1]), "tarih": _kaynak(kesim[1]), "para_birimi": _kaynak(pb_yeri[1]),
+            kaynaklar={"iban": _kaynak(iban_yeri[1]), "tarih": _kaynak(kapanis_yeri[1]), "para_birimi": _kaynak(pb_yeri[1]),
                        "acilis": _kaynak(acilis_yeri[1]), "kapanis": _kaynak(kapanis_yeri[1])},
             hesap_no=hesap_no, banka_kodu=BANKA_KODU,
         )]

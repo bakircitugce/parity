@@ -23,7 +23,7 @@ from datetime import date
 from decimal import Decimal
 
 from .. import iban, para
-from .ekstre import Ekstre, Hareket, Kaynak, bakiye_zincirini_denetle, donem_gunu
+from .ekstre import Ekstre, Hareket, Kaynak, bakiye_zincirini_denetle, donem_cozumu
 from .pdf_metin import Satir, duz_yazi
 from .tablo import OkumaHatasi
 
@@ -74,11 +74,9 @@ def _bul(satirlar: list[Satir], desen: re.Pattern[str], duz: bool = True) -> tup
     return None
 
 
-def _donem_gunu(e: re.Match[str]) -> date:
-    gun = donem_gunu(_tarih(e.group(1)), _tarih(e.group(2)))  # ertesi güne ya da hafta sonuna uzanan dönem başladığı güne (T-52)
-    if gun is None:
-        raise OkumaHatasi("tarih", f"dönem birden çok günü kapsıyor ({e.group(1)} - {e.group(2)}); ekstrenin hangi güne ait olduğu tahmin edilmez")
-    return gun
+def _donem_gunu(e: re.Match[str]) -> tuple[date, date | None]:
+    """(gün, dönem başı): ertesi güne ya da hafta sonuna uzanan dönem başladığı güne (T-52); ay boyu dönem son gününe (T-115)."""
+    return donem_cozumu(_tarih(e.group(1)), _tarih(e.group(2)))
 
 
 def _para_birimi(yazi: str) -> str:
@@ -127,9 +125,11 @@ class VakifBankPdf:
             kaynaklar["acilis"] = Kaynak(hareketler[0].kaynak.satir, hareketler[0].kaynak.sutun)
         else:
             acilis = kapanis  # dönemde hareket yok: belge açılışın kapanışa eşit olduğunu söyler
+        tarih, donem_basi = _donem_gunu(donem[1])
         return [Ekstre(
-            okuyucu=f"{AD}/{SURUM}", banka=BANKA, iban=hesap, tarih=_donem_gunu(donem[1]), para_birimi=para_birimi, acilis=acilis,
+            okuyucu=f"{AD}/{SURUM}", banka=BANKA, iban=hesap, tarih=tarih, para_birimi=para_birimi, acilis=acilis,
             kapanis=kapanis, hareketler=tuple(hareketler), banka_borc_toplami=None, banka_alacak_toplami=None, kaynaklar=kaynaklar,
+            donem_basi=donem_basi,
         )]
 
     @staticmethod

@@ -2,6 +2,7 @@
 Rapor adresleri (T-18) — oturum açmış herkes indirebilir; her indirme denetim kaydına yazılır.
 
   GET /api/gunler/{tarih}/rapor.xlsx?dil=tr|en&sirket=KOD   günün mutabakat raporu (Excel)
+  GET /api/gunler/{tarih}/standart.xlsx?sirket=KOD          günün standart Excel'i (T-116): kurumun alışılmış düzeni (rapor/standart.py)
   GET /api/gunler/{tarih}/kanit.zip?sirket=KOD              kanıt paketi (rapor, sonuç CSV, kaynak dosyalar, denetim kaydı, özetler)
   GET /api/pano/donem/rapor.xlsx?bas&son&dil&sirket=KOD    pano dönem raporu (T-69): ekrandaki dönem analiziyle aynı sayılar, logolu
 
@@ -10,6 +11,20 @@ girer. Gün için geçerli çalıştırma yoksa 404 calisma_yok. Dosya adı: mut
 İndirme bağlantı olduğu için şirket başlıkla değil `?sirket=KOD` ile gelir (tek şirketli kullanıcıda gerekmez).
 Marka (T-57): logo ve renkler MARKA_KLASORU'ndan (logo.png, marka.json) her indirmede okunur — günün raporu, kanıt paketi ve
 pano raporu; marka dosyası değişirse rapor baytları da değişir (aynı marka + aynı çalıştırma → aynı dosya).
+Standart Excel (T-116): Tuğçe'nin günlük dosyasının düzeni — Daily Transactions, Investment, Loan ve FX sayfaları, T-Base sütunları
+ve kontrol formülleri; günün ekstreleri ve banka e-postaları tablonun altında simge olarak gömülü (veri.gomulecek_dosyalar); dil
+parametresi yok (düzen T-Base'in diliyle). Dosya adı onun alışkanlığıyla "25092026 PMPS Daily Bank Reconcilation.xlsx" ("Reconcilation"
+yazımı bilerek: kendi dosyasındaki gibi). Investment / Loan / FX'teki "Attachment File" köprüsü ayar STANDART_ARSIV_BAGLANTISI'ndan
+(kurumun ağ arşiv klasörü; boşsa köprü yok). Denetim kaydında iki Excel de "rapor_indirildi" eylemidir; ayrıntıdaki `bicim` ayırır:
+"genis" (mutabakat raporu) / "standart".
+Ayrıntılı Excel yetkisi (T-116 2. adım; müdür: "çok şeffaf, denetçi uğraştırır"): ayar genis_excel_yalniz_yonetici (göç 0025,
+PUT /api/ayarlar, varsayılan kapalı) açıkken rapor.xlsx'i yalnız yönetici indirir; başkasına 403 genis_excel_yalniz_yonetici ve
+denetim kaydına "rapor_indirme_reddedildi" (bicim genis). standart.xlsx ve kanit.zip bu ayardan etkilenmez. Bayrağı ekran da gün
+gövdesinden okur (mutabakat/api.py) ve kartı gizler; iki yer aynı sorguyu kullanır (mutabakat/sorgular.genis_excel_yalniz_yonetici).
+Eski kapanış (T-106): üç gün indirmesi de `?calisma=N` alır — yalnız o günün (aynı şirket) KAPANMIŞ çalıştırması; değilse 404 kapanis_yok
+(mutabakat/kapanislar.kapanisi_bul). İçerik o çalıştırmanın kendi sonuçlarından ve kullandığı dosyalardan, denetim satırları kapanış kaydına
+kadar (rapor/veri.py): kapanışta inen dosyayla aynı baytlar (aynı marka ve sürümle). Verilmezse bugünkü gibi günün geçerli çalıştırması.
+İndirmenin denetim kaydı ?calisma ile istendiğinde ayrıntıda "istenen_calisma" taşır (verilmezse kayıt bugünküyle aynı).
 """
 
 from __future__ import annotations
@@ -26,6 +41,8 @@ from .. import denetim
 from ..hatalar import UygulamaHatasi
 from ..kullanicilar import Kullanici
 from ..mutabakat.gun import Gun
+from ..mutabakat.kapanislar import Kapanis, kapanisi_bul
+from ..mutabakat.sorgular import genis_excel_yalniz_yonetici
 from ..oturum import gecerli_kullanici, istemci_adresi
 from ..pano_donem import donem_analizi, donemi_coz
 from ..sirketler import Sirket, gorunen_sirketler, gunu_coz
@@ -34,20 +51,37 @@ from .etiketler import dil_sec
 from .excel import excel_olustur
 from .paket import paket_olustur
 from .pano_excel import pano_excel_olustur
+from .standart import standart_olustur
 from .stil import Marka, marka_coz
-from .veri import denetim_satirlari, donem_onaylari, donem_tek_kademe_mi, kaynak_dosyalar, topla
+from .veri import denetim_satirlari, donem_onaylari, donem_tek_kademe_mi, gomulecek_dosyalar, kaynak_dosyalar, topla
 
 yonlendirici = APIRouter()
 gunluk = logging.getLogger("parity.rapor")
 XLSX = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
 
 
-def _veri(istek: Request, bag: psycopg.Connection, gun: Gun, dil: str = "tr"):  # type: ignore[no-untyped-def]
-    """Raporun bilgisi; işlem mutabakatı (T-42) ayar ISLEM_MUTABAKATI açıkken eklenir (kapalıyken rapor bugünküyle aynı)."""
-    veri = topla(bag, gun, dil, islem_mutabakati=istek.app.state.ayarlar.islem_mutabakati)
+def _veri(istek: Request, bag: psycopg.Connection, gun: Gun, dil: str = "tr", kapanis: Kapanis | None = None):  # type: ignore[no-untyped-def]
+    """Raporun bilgisi; işlem mutabakatı (T-42) ayar ISLEM_MUTABAKATI açıkken eklenir (kapalıyken rapor bugünküyle aynı).
+    `kapanis` (T-106): ?calisma=N ile istenen kapanmış çalıştırma (kapanisi_bul doğruladı)."""
+    veri = topla(bag, gun, dil, islem_mutabakati=istek.app.state.ayarlar.islem_mutabakati, kapanis=kapanis)
     if veri is None:
         raise UygulamaHatasi(404, "calisma_yok", "Bu gün için henüz mutabakat çalıştırılmadı")
     return veri
+
+
+def _kapanis(bag: psycopg.Connection, gun: Gun, calisma: int | None) -> Kapanis | None:
+    """?calisma=N verildiyse o kapanış (değilse 404 kapanis_yok); verilmediyse None — bugünkü yol."""
+    return None if calisma is None else kapanisi_bul(bag, gun, calisma)
+
+
+def _dosya_idleri(veri, kapanis: Kapanis | None) -> list[int] | None:  # type: ignore[no-untyped-def]
+    """Eski kapanışta o çalıştırmanın dosyaları (veri.dosyalar: görüntüden ya da günden); bugünkü yolda None (günün dosyaları)."""
+    return None if kapanis is None else [int(d["id"]) for d in veri.dosyalar]
+
+
+def _istenen(kapanis: Kapanis | None) -> dict[str, object]:
+    """İndirme kaydının ek ayrıntısı: ?calisma ile istendiyse numarası; değilse boş (kayıt bugünküyle aynı)."""
+    return {} if kapanis is None else {"istenen_calisma": kapanis.calisma}
 
 
 def _indir(icerik: bytes, ad: str, tur: str) -> Response:
@@ -79,23 +113,53 @@ def _marka(istek: Request) -> Marka:
 
 
 @yonlendirici.get("/api/gunler/{tarih}/rapor.xlsx")
-def rapor(istek: Request, dil: str = "tr", gun: Gun = Depends(gunu_coz), kullanici: Kullanici = Depends(gecerli_kullanici),
-          bag: psycopg.Connection = Depends(baglanti)) -> Response:
-    veri = _veri(istek, bag, gun, dil_sec(dil))
+def rapor(istek: Request, dil: str = "tr", calisma: int | None = None, gun: Gun = Depends(gunu_coz),
+          kullanici: Kullanici = Depends(gecerli_kullanici), bag: psycopg.Connection = Depends(baglanti)) -> Response:
+    """Günün mutabakat raporu (ayrıntılı / geniş Excel). Ayar açıkken yönetici olmayana 403 (T-116 2. adım); ret de kanıttır:
+    denetim kaydı hata işleyici işlemi geri alsa bile dursun diye hatadan ÖNCE kaydedilir (dosyalar._guvenli_bagla deseni).
+    `calisma` (T-106): o kapanmış çalıştırmanın raporu."""
+    if kullanici.rol != "yonetici" and genis_excel_yalniz_yonetici(bag):
+        denetim.yaz(bag, "rapor_indirme_reddedildi", kullanici_id=kullanici.id, kullanici_adi=kullanici.kullanici_adi, nesne=gun.etiket,
+                    ayrinti={**gun.denetim(), "bicim": "genis", "dil": dil_sec(dil)}, adres=istemci_adresi(istek))
+        bag.commit()
+        raise UygulamaHatasi(403, "genis_excel_yalniz_yonetici", "Ayrıntılı Excel'i yalnız yönetici indirebilir")
+    kapanis = _kapanis(bag, gun, calisma)
+    veri = _veri(istek, bag, gun, dil_sec(dil), kapanis)
     icerik = excel_olustur(veri, dil_sec(dil), _logo(istek), _marka(istek))
     denetim.yaz(bag, "rapor_indirildi", kullanici_id=kullanici.id, kullanici_adi=kullanici.kullanici_adi, nesne=f"calisma:{veri.calisma['id']}",
-                ayrinti={**gun.denetim(), "dil": dil_sec(dil), "ozet": hashlib.sha256(icerik).hexdigest()}, adres=istemci_adresi(istek))
+                ayrinti={**gun.denetim(), "bicim": "genis", "dil": dil_sec(dil), "ozet": hashlib.sha256(icerik).hexdigest(), **_istenen(kapanis)},
+                adres=istemci_adresi(istek))
     bag.commit()
     return _indir(icerik, f"mutabakat_{gun.sirket_kodu}_{gun.tarih.isoformat()}.xlsx", XLSX)
 
 
+@yonlendirici.get("/api/gunler/{tarih}/standart.xlsx")
+def standart(istek: Request, calisma: int | None = None, gun: Gun = Depends(gunu_coz), kullanici: Kullanici = Depends(gecerli_kullanici),
+             bag: psycopg.Connection = Depends(baglanti)) -> Response:
+    """Günün standart Excel'i (T-116): kurumun alışılmış düzeni, aynı çalıştırmanın sonuçlarıyla; günün ekstreleri ve banka e-postaları
+    gömülü; "Attachment File" köprüsü ayardan. Dil parametresi yok (düzen T-Base'in diliyle). Dosya adı Tuğçe'nin alışkanlığıyla.
+    `calisma` (T-106): o kapanmış çalıştırmanın standart Excel'i, o çalıştırmanın belgeleri gömülü."""
+    kapanis = _kapanis(bag, gun, calisma)
+    veri = _veri(istek, bag, gun, kapanis=kapanis)
+    icerik = standart_olustur(veri, gomulecek_dosyalar(bag, gun, _dosya_idleri(veri, kapanis)),
+                              arsiv_baglantisi=istek.app.state.ayarlar.standart_arsiv_baglantisi)
+    denetim.yaz(bag, "rapor_indirildi", kullanici_id=kullanici.id, kullanici_adi=kullanici.kullanici_adi, nesne=f"calisma:{veri.calisma['id']}",
+                ayrinti={**gun.denetim(), "bicim": "standart", "ozet": hashlib.sha256(icerik).hexdigest(), **_istenen(kapanis)},
+                adres=istemci_adresi(istek))
+    bag.commit()
+    return _indir(icerik, f"{gun.tarih:%d%m%Y} {gun.sirket_kodu} Daily Bank Reconcilation.xlsx", XLSX)
+
+
 @yonlendirici.get("/api/gunler/{tarih}/kanit.zip")
-def kanit_paketi(istek: Request, gun: Gun = Depends(gunu_coz), kullanici: Kullanici = Depends(gecerli_kullanici),
+def kanit_paketi(istek: Request, calisma: int | None = None, gun: Gun = Depends(gunu_coz), kullanici: Kullanici = Depends(gecerli_kullanici),
                  bag: psycopg.Connection = Depends(baglanti)) -> Response:
-    veri = _veri(istek, bag, gun)
-    icerik = paket_olustur(veri, kaynak_dosyalar(bag, gun), denetim_satirlari(bag, gun, veri), _logo(istek), _marka(istek))
+    """Günün kanıt paketi. `calisma` (T-106): o kapanmış çalıştırmanın paketi — kendi dosyalarıyla, denetim satırları kapanış kaydına kadar."""
+    kapanis = _kapanis(bag, gun, calisma)
+    veri = _veri(istek, bag, gun, kapanis=kapanis)
+    icerik = paket_olustur(veri, kaynak_dosyalar(bag, gun, _dosya_idleri(veri, kapanis)),
+                           denetim_satirlari(bag, gun, veri, kapanis.denetim_sonu if kapanis else None), _logo(istek), _marka(istek))
     denetim.yaz(bag, "kanit_paketi_indirildi", kullanici_id=kullanici.id, kullanici_adi=kullanici.kullanici_adi,
-                nesne=f"calisma:{veri.calisma['id']}", ayrinti={**gun.denetim(), "ozet": hashlib.sha256(icerik).hexdigest()},
+                nesne=f"calisma:{veri.calisma['id']}", ayrinti={**gun.denetim(), "ozet": hashlib.sha256(icerik).hexdigest(), **_istenen(kapanis)},
                 adres=istemci_adresi(istek))
     bag.commit()
     return _indir(icerik, f"kanit_{gun.sirket_kodu}_{gun.tarih.isoformat()}.zip", "application/zip")

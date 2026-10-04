@@ -11,8 +11,8 @@
 - Beyan için günün İŞLEM MUTABAKATIYLA yapılmış geçerli çalıştırması gerekir, yoksa 409 calisma_yok: cevap o çalıştırmanın "islemler"idir
   (beyan ekranda da sonucun işlem kartından verilir). Geri alma çalıştırma istemez (cevabı gövdesizdir).
 - Her beyan ve geri alma denetim kaydına yazılır (islem_beyani_verildi / islem_beyani_geri_alindi; nesne günün kendisi: raporun ve kanıt
-  paketinin denetim bölümüne girer). Beyan günü bozmaz, OK'leri ve onayları düşürmez: bu sürümde yalnız gösterim — kapanış ve onay
-  kuralları değişmez (işlem sonucu kapanışı engellemez; açık soru, Tuğçe'nin T-97 (3) cevabı).
+  paketinin denetim bölümüne girer). Beyan günü bozmaz, OK'leri ve onayları düşürmez. Olağan günde işlem sonucu kapanışı engellemez (yalnız
+  gösterim); ay sonu gününde (T-107) son onay işlem denkliğine bakar: beyansız kredi ya da döviz "kontrol edilmedi" sayılır (ay_sonu_islem.py).
 """
 
 from __future__ import annotations

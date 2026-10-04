@@ -7,6 +7,11 @@ hesapları okundu" AYRI durumlardır (GPT görüşü): e-posta gelmiş ama bir h
 istek e-postası metni (`dil`de) döner; ekran bir tıkla kopyalar. Her hesap satırı belgenin adını, kapanışı ve okunan hücreyi
 taşır (okuma adımıyla aynı kaynak: gunu_oku). Okuma adımıyla aynı yoldan hesaplanır; hiçbir şey yazmaz.
 Şirket sınırı T-36'dan gelir: başka şirketin belgesi bu listede yoktur (gün = şirket + tarih).
+Hesap listesinde ay sonu istisnası işaretli hesap (T-114: payroll gibi, banka ekstre göndermez) ekstresi gelmediğinde "eksik"
+DEĞİL "beklenmez" sayılır: beklenen/eksik sayısına ve istek e-postasına girmez, ekranda gri görünür (ürün sahibi 02.10: "kırmızı boyayıp
+hata varmış gibi gösteriyoruz"). Ekstresi gelirse olağan hesap gibi "okundu".
+T-134: ayar EKSIK_EKSTRE_TASLAGI açıkken "eksik" hesaplar için Outlook taslakları (.eml) bu panelin AYNI kararından kurulur
+(eksik_ekstre_api.py: okumayı toplama_okumasi ile alır, gövdeyi toplama ile kurar); bu gövde bayraktan etkilenmez.
 """
 
 from __future__ import annotations
@@ -25,7 +30,7 @@ from ..sirketler import gunu_coz
 from ..veritabani import baglanti
 from .gun import Gun
 from .kapsam import GunBelgesi
-from .okuma import gunu_oku
+from .okuma import GunOkumasi, gunu_oku
 
 yonlendirici = APIRouter()
 
@@ -42,7 +47,7 @@ class HesapSatiri:
     kod: str
     iban: str
     para_birimi: str
-    durum: str  # okundu · eksik · celisen
+    durum: str  # okundu · eksik · celisen · beklenmez (listede işaretli hesap, ekstre gelmedi)
     belgeler: tuple[tuple[int, str, str, str | None], ...]  # (dosya no, görünen ad, kapanış, hücre)
 
 
@@ -52,17 +57,28 @@ def _tarih_metni(tarih: date, dil: str) -> str:
 
 def _hucre(b: GunBelgesi, dil: str) -> str | None:
     k = b.ekstre.kaynaklar.get("kapanis")
-    return yaz("hucre", {"satir": k.satir, "sutun": k.sutun}, dil) if k else None
+    if k:
+        return yaz("hucre", {"satir": k.satir, "sutun": k.sutun}, dil)
+    if b.ekstre.bakiye_kaynagi in ("onceki_gun", "sifir"):  # T-118: bakiye kuraldan — hücre yerine kuralın cümlesi
+        t = b.ekstre.bakiye_kaynagi_tarihi
+        return yaz(f"bakiye_kaynagi_{b.ekstre.bakiye_kaynagi}", {"tarih": t.isoformat()} if t else {}, dil)
+    return None
 
 
-def toplama(bag: psycopg.Connection, gun: Gun, dil: str) -> dict[str, object]:
+def toplama_okumasi(bag: psycopg.Connection, gun: Gun) -> GunOkumasi:
+    """Toplamanın okuması (T-59 canlı ilerlemesiyle). Eksik ekstre taslakları (T-134) da bu okumadan kurar (eksik_ekstre_api.py)."""
     ilerleme.basla(gun, "okuma")  # T-59
     try:
-        okuma = gunu_oku(bag, gun)
+        return gunu_oku(bag, gun)
     finally:
         ilerleme.bitir(gun)
+
+
+def toplama(bag: psycopg.Connection, gun: Gun, dil: str, okuma: GunOkumasi | None = None) -> dict[str, object]:
+    """Panelin gövdesi; `okuma` verilmezse günün dosyaları burada okunur (verilirse yeniden okunmaz)."""
+    okuma = toplama_okumasi(bag, gun) if okuma is None else okuma
     hesaplar = bag.execute(
-        "SELECT h.id, h.kisa_ad, h.iban, h.para_birimi, h.posta_gondericisi, b.kod, b.ad, s.ad FROM hesap h JOIN banka b ON b.id = h.banka_id "
+        "SELECT h.id, h.kisa_ad, h.iban, h.para_birimi, h.posta_gondericisi, h.ay_sonu_istisnasi, b.kod, b.ad, s.ad FROM hesap h JOIN banka b ON b.id = h.banka_id "
         "JOIN sirket s ON s.id = h.sirket_id WHERE h.etkin AND h.sirket_id = %s ORDER BY b.kod, h.id", (gun.sirket_id,)).fetchall()
     secimler = dict(bag.execute("SELECT iban, dosya_id FROM gun_secimi WHERE sirket_id = %s AND tarih = %s", (gun.sirket_id, gun.tarih)).fetchall())
     # Günün belgeleri hesaba (IBAN) göre; yalnız günün tarihli ekstreler
@@ -76,8 +92,8 @@ def toplama(bag: psycopg.Connection, gun: Gun, dil: str) -> dict[str, object]:
         "JOIN eposta e ON e.dosya_id = d.ust_dosya_id WHERE g.sirket_id = %s AND g.tarih = %s GROUP BY e.dosya_id, e.konu, e.gonderen_adres, e.gonderim",
         (gun.sirket_id, gun.tarih)).fetchall()
     bankalar: dict[str, dict[str, object]] = {}
-    sirket_adi = hesaplar[0][7] if hesaplar else gun.sirket_kodu
-    for _, kisa_ad, iban, pb, gonderici, banka_kodu, banka_adi, _ in hesaplar:
+    sirket_adi = hesaplar[0][8] if hesaplar else gun.sirket_kodu
+    for _, kisa_ad, iban, pb, gonderici, istisna, banka_kodu, banka_adi, _ in hesaplar:
         banka = bankalar.setdefault(banka_kodu, {"kod": banka_kodu, "ad": banka_adi, "hesaplar": [], "gondericiler": set(), "dosyalar": set()})
         for g in gonderici.lower().split("|"):  # hesap listesinin posta_gondericisi kolonu; birden çok yazım "|" ile (Yapı Kredi iki adres)
             if g.strip():
@@ -85,7 +101,7 @@ def toplama(bag: psycopg.Connection, gun: Gun, dil: str) -> dict[str, object]:
         gelen = belgeler.get(iban, [])
         kapanislar = {duz_yaz(b.ekstre.kapanis) for _, b in gelen}
         if not gelen:
-            durum = "eksik"
+            durum = "beklenmez" if istisna else "eksik"
         elif len({d for d, _ in gelen}) > 1 and len(kapanislar) > 1 and iban not in secimler:
             durum = "celisen"
         else:
@@ -105,8 +121,9 @@ def toplama(bag: psycopg.Connection, gun: Gun, dil: str) -> dict[str, object]:
         ]
         eksik = [s for s in satirlar if s.durum == "eksik"]
         cikti.append({
-            "kod": kod, "ad": banka["ad"], "beklenen": len(satirlar), "okunan": sum(1 for s in satirlar if s.durum == "okundu"),
-            "eksik": len(eksik), "celisen": sum(1 for s in satirlar if s.durum == "celisen"),
+            "kod": kod, "ad": banka["ad"], "beklenen": sum(1 for s in satirlar if s.durum != "beklenmez"),
+            "okunan": sum(1 for s in satirlar if s.durum == "okundu"), "eksik": len(eksik),
+            "celisen": sum(1 for s in satirlar if s.durum == "celisen"), "beklenmez": sum(1 for s in satirlar if s.durum == "beklenmez"),
             "epostaBulundu": bool(bankanin_epostalari), "epostalar": bankanin_epostalari,
             "hesaplar": [{"kod": s.kod, "iban": s.iban, "paraBirimi": s.para_birimi, "durum": s.durum,
                           "belgeler": [{"dosyaId": d, "dosya": ad, "kapanis": k, "hucre": h} for d, ad, k, h in s.belgeler]} for s in satirlar],
