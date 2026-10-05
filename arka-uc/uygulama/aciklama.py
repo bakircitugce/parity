@@ -37,7 +37,9 @@ SABLONLAR: dict[str, dict[str, str]] = {
         "sureklilik_acilis_yok": "belgede açılış bakiyesi yok",
         "sureklilik_tuttu": "{onceki_tarih} kapanışı {onceki_kapanis} = bugünkü açılış",
         "sureklilik_tutmadi": "{onceki_tarih} kapanışı {onceki_kapanis}, bugünkü açılış {acilis}",
-        "banka_toplamlari_yok": "belgede bankanın toplamları yok",
+        # A3 (ürün sahibi 04.10): "Yapılamadı — belgede bankanın toplamları yok" yeni başlayana sorun gibi okunuyordu; denetim zorunlu
+        # değildir (dogrulama.py: yalnız TUTMADIYSA sayılır) — cümle bunu söyler
+        "banka_toplamlari_yok": "bu ekstrede bankanın toplam satırı yok; bu denetim yalnız toplam satırı olan ekstrelerde yapılır (sorun değil, sonucu etkilemez)",
         "banka_toplamlari_tutmadi": "bankanın toplamı tutmuyor ({tutmayanlar})",
         "banka_toplami_satiri": "{taraf}: banka {banka}, hareketler {hareketler}",
         "banka_toplamlari_tuttu": "bankanın borç/alacak toplamları hareketlerle aynı",
@@ -86,7 +88,7 @@ SABLONLAR: dict[str, dict[str, str]] = {
         "sureklilik_acilis_yok": "no opening balance in the document",
         "sureklilik_tuttu": "closing of {onceki_tarih} {onceki_kapanis} = today's opening",
         "sureklilik_tutmadi": "closing of {onceki_tarih} is {onceki_kapanis}, today's opening is {acilis}",
-        "banka_toplamlari_yok": "the bank's totals are not in the document",
+        "banka_toplamlari_yok": "this statement has no bank total line; this check runs only on statements that have one (not a problem, the result is not affected)",
         "banka_toplamlari_tutmadi": "the bank's total does not match ({tutmayanlar})",
         "banka_toplami_satiri": "{taraf}: bank {banka}, transactions {hareketler}",
         "banka_toplamlari_tuttu": "the bank's debit/credit totals match the transactions",

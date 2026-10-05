@@ -5,6 +5,8 @@ Sabah tek tuş bayrağının ekrana taşınması (T-135) — ayar SABAH_TEK_TUS 
   "outlook" | "klasor"}. Neden oturum: düğme Bugün sayfasında da var ve o sayfanın gün gövdesi yok; ayrı bir "açık mı" isteği, kapalıyken
   de her açılışta bir istek demekti (ekran ve ağ bugünküyle aynı kalmazdı). Kapalıyken alan HİÇ yok: oturum gövdesi bugünküyle birebir
   aynı (AGENTS kural 8).
+- T-162: ayar KLASOR_SECICI de açıksa (masaüstü paketi) "sabahTekTus": {"kaynak", "klasorSecici": true} — ekran klasör sorusunda ve
+  "Değiştir"de "Klasör seç…" düğmesini gösterir (sabah/klasor_secici.py). Kapalıyken işaret HİÇ yok: gövde bugünküyle aynı.
 - Bu dosya hafiftir (posta kaynaklarını içe aktarmaz): oturum.py her istekte yüklenir. Posta kaynağı sabah/api.py'de kurulur.
 """
 
@@ -20,7 +22,7 @@ def acik_mi(ayarlar: Ayarlar) -> bool:
 
 
 def oturuma_ekle(govde: dict[str, object], ayarlar: Ayarlar) -> dict[str, object]:
-    """Oturum gövdesi: açıkken "sabahTekTus": {"kaynak"}; kapalıyken alan HİÇ yok."""
+    """Oturum gövdesi: açıkken "sabahTekTus": {"kaynak"} (+ klasör seçici açıksa "klasorSecici": true); kapalıyken alan HİÇ yok."""
     if acik_mi(ayarlar):
-        govde[ALAN] = {"kaynak": ayarlar.posta_kaynagi}
+        govde[ALAN] = {"kaynak": ayarlar.posta_kaynagi, **({"klasorSecici": True} if getattr(ayarlar, "klasor_secici", False) else {})}
     return govde

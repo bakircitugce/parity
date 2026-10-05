@@ -27,7 +27,7 @@ from decimal import Decimal
 from pathlib import Path
 
 from .. import para
-from . import ocr_araci, ocr_sayfa
+from . import ocr_araci, ocr_sayfa, pdfium_kilidi
 from .pdf_metin import duz_yazi
 from .tablo import OkumaHatasi
 from .teknik_hata import teknik_hata
@@ -108,11 +108,7 @@ def _png(resim) -> bytes:  # type: ignore[no-untyped-def]
 def sayfa_goruntuleri(icerik: bytes, dpi: int = DPI, sayfa_no: int | None = None) -> list:  # type: ignore[type-arg]
     """PDF sayfaları gri görüntü olarak (PIL); `sayfa_no` verilirse yalnız o sayfa (1'den; yoksa []). Açılamazsa OkumaHatasi("dosya")."""
     try:
-        import pypdfium2 as pdfium  # noqa: PLC0415 — ağır bağımlılık yalnız gerektiğinde
-
-        pdf = pdfium.PdfDocument(icerik)
-        sayfalar = range(len(pdf)) if sayfa_no is None else range(sayfa_no - 1, min(sayfa_no, len(pdf)))
-        return [pdf[i].render(scale=dpi / 72).to_pil().convert("L") for i in sayfalar]
+        return pdfium_kilidi.sayfa_resimleri(icerik, dpi / 72, "L", sayfa_no)  # T-166: PDFium tek kilit; Tesseract dışında
     except OkumaHatasi:
         raise
     except Exception as hata:  # bozuk PDF ya da çizim hatası

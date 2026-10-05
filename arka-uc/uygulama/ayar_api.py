@@ -14,6 +14,8 @@ Sonucu etkileyen ayarlar (T-16) — GET /api/ayarlar (oturum açmış herkes), P
 - gunYenidenAcma (T-106, göç 0027; varsayılan kapalı — yeni özellik kapalı başlar): açıkken hazırlayan ve yönetici kapanmış günü
   nedenini yazarak yeniden açabilir (mutabakat/yeniden_acma.py). Bayrak kuralları genisExcelYalnizYonetici'nin aynısı: verilmezse
   mevcut kalır, true/false dışı 422 ayar_gecersiz, sonucu etkilemez (kilit yok, yeniden hesaplama yok), değişikliği denetim kaydında.
+- ayRaporuYalnizYonetici (T-155, göç 0031; varsayılan kapalı = herkes indirir): açıkken ayın Excel raporunu yalnız yönetici indirir
+  (rapor/api.py 403), Aylık sayfasında düğme gizlenir. Bayrak kuralları gunYenidenAcma'nın aynısı.
 """
 
 from __future__ import annotations
@@ -49,16 +51,17 @@ class AyarIstegi(BaseModel):
     # Any: "true" metni ya da 1 sayısı sessizce bool'a çevrilmesin; bool değilse 422 ayar_gecersiz (aşağıda denetlenir)
     genisExcelYalnizYonetici: Any = None
     gunYenidenAcma: Any = None  # T-106: aynı kural (bool değilse 422; verilmezse mevcut kalır)
+    ayRaporuYalnizYonetici: Any = None  # T-155: aynı kural
 
 
 def _ayarlar(bag: psycopg.Connection, kilitle: bool = False) -> dict[str, object]:
     """Ayarların dışa biçimi. `kilitle`: satır işlem bitene kadar kilitlenir (FOR UPDATE) — iki eşzamanlı PUT sıralanır; "önce"
     kaydı ve güncelleme aynı satır hâline dayanır (bayrak yolu ayar kilidini almaz, sıralamayı bu sağlar)."""
-    satir = bag.execute("SELECT tolerans, tarih_bazi, kesim_saati, onay_kademesi, genis_excel_yalniz_yonetici, gun_yeniden_acma FROM ayarlar"
-                        + (" FOR UPDATE" if kilitle else "")).fetchone()
-    tolerans, tarih_bazi, kesim, kademe, genis, yeniden_acma = satir
+    satir = bag.execute("SELECT tolerans, tarih_bazi, kesim_saati, onay_kademesi, genis_excel_yalniz_yonetici, gun_yeniden_acma, "
+                        "ay_raporu_yalniz_yonetici FROM ayarlar" + (" FOR UPDATE" if kilitle else "")).fetchone()
+    tolerans, tarih_bazi, kesim, kademe, genis, yeniden_acma, ay_raporu = satir
     return {"tolerans": duz_yaz(tolerans), "tarihBazi": tarih_bazi, "kesimSaati": kesim.strftime("%H:%M"), "onayKademesi": kademe,
-            "genisExcelYalnizYonetici": bool(genis), "gunYenidenAcma": bool(yeniden_acma)}
+            "genisExcelYalnizYonetici": bool(genis), "gunYenidenAcma": bool(yeniden_acma), "ayRaporuYalnizYonetici": bool(ay_raporu)}
 
 
 def _bayrak(deger: object, mevcut: object, ad: str) -> bool:
@@ -88,15 +91,18 @@ def ayarlari_degistir(govde: AyarIstegi, istek: Request, kullanici: Kullanici = 
     if govde.genisExcelYalnizYonetici is not None and not isinstance(govde.genisExcelYalnizYonetici, bool):
         raise UygulamaHatasi(422, "ayar_gecersiz", "Ayrıntılı Excel yetkisi true ya da false olmalı")
     _bayrak(govde.gunYenidenAcma, False, "Günü yeniden açma")  # T-106: değer kilitten ÖNCE denetlenir (genis ile aynı sıra)
+    _bayrak(govde.ayRaporuYalnizYonetici, False, "Ay raporu yetkisi")  # T-155: aynı sıra
     once = _ayarlar(bag, kilitle=True)
     kademe = govde.onayKademesi or once["onayKademesi"]
     if kademe not in ("tek", "uc"):
         raise UygulamaHatasi(422, "ayar_gecersiz", "Onay kademesi tek ya da uc olmalı")
     genis = once["genisExcelYalnizYonetici"] if govde.genisExcelYalnizYonetici is None else govde.genisExcelYalnizYonetici
     yeniden_acma = _bayrak(govde.gunYenidenAcma, once["gunYenidenAcma"], "Günü yeniden açma")
+    ay_raporu = _bayrak(govde.ayRaporuYalnizYonetici, once["ayRaporuYalnizYonetici"], "Ay raporu yetkisi")
     bag.execute("UPDATE ayarlar SET tolerans = %s, tarih_bazi = %s, kesim_saati = %s, onay_kademesi = %s, genis_excel_yalniz_yonetici = %s, "
-                "gun_yeniden_acma = %s, guncelleyen_id = %s, guncellendi = now()",
-                (tolerans, govde.tarihBazi, time(int(saat.group(1)), int(saat.group(2))), kademe, genis, yeniden_acma, kullanici.id))
+                "gun_yeniden_acma = %s, ay_raporu_yalniz_yonetici = %s, guncelleyen_id = %s, guncellendi = now()",
+                (tolerans, govde.tarihBazi, time(int(saat.group(1)), int(saat.group(2))), kademe, genis, yeniden_acma, ay_raporu,
+                 kullanici.id))
     sonra = _ayarlar(bag)
     yenilenen: list[str] = []
     if sonra != once:

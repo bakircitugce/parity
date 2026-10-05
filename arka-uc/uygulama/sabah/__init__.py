@@ -34,8 +34,10 @@ VARSAYIMLAR — Tuğçe'nin betiği ve ayrıntıları gelince TEK TEK denetlenec
  2. Banka e-postaları "farklı bir posta kutusuna" (ortak kutu olabilir) düşüyor: OUTLOOK_POSTA_KUTUSU = Outlook'ta görünen kutu adı ya da
     adresi; boşsa kişinin kendi kutusu. Klasör OUTLOOK_KLASORU (kökten, Outlook'ta göründüğü gibi: "Gelen Kutusu/Bankalar"); boşsa gelen
     kutusu (dilden bağımsız bulunur).
- 3. Gün penceresi: günün kendisinde 00:00'dan ertesi mutabakat gününün 12:00'sine kadar (POSTA_PENCERE_BASLANGIC / _BITIS /
-    _BITIS_GUNU). Ekstreler aynı akşam ya da ertesi sabah gelir varsayımı; Tuğçe geliş saatini söyleyince ayarlanır. Pencereler üst
+ 3. Hangi e-posta hangi günün (T-168, Tuğçe 05.10.2026: "4'ünün mutabakatı için 3, 4 ve 5'ine bakıyorum"): önceki mutabakat gününün
+    00:00'ından şimdiye kadar (en çok sonraki mutabakat gününün sonuna kadar: 3, 4, 5) gelenler aranır, gün e-postanın İÇİNDEKİ ekstrenin tarihinden (pencere.py,
+    gun_karari.py). Geliş saati penceresi yalnız içinden tarih okunamayan e-posta için: günün kendisinde 00:00'dan ertesi mutabakat
+    gününün 12:00'sine kadar (POSTA_PENCERE_BASLANGIC / _BITIS / _BITIS_GUNU). Pencereler üst
     üste binebilir (sabah gelen bir e-posta iki günün penceresinde): bir e-posta TEK güne yüklenir — önce başlatılan gün alır (secim.py).
     Kesin bölme istenirse BASLANGIC = BITIS (ör. 12:00 → ertesi 12:00) yapılır.
  4. "Ertesi gün" hafta sonunu ve tatili atlar, ay sonu gününü sayar (T-105: 31.10.2026 Cumartesi mutabakat günü).

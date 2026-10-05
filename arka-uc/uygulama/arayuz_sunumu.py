@@ -10,10 +10,14 @@ sunucunun kendisi yapar: derlenmiş ekran dosyaları (arayuz/dist) `ARAYUZ_KLASO
   /marka/ altında bulunmayan dosya ise 404 (ekran marka.json bekler, HTML sayfası alırsa bozulur — kapıda da böyle).
 - Güvenlik başlıkları kapıdakilerle aynı (kutu/kapi/nginx.conf.template): nosniff, DENY, no-referrer, izin politikası, CSP.
 - Yol kaçışı yok: istenen dosya klasörün dışına çıkamaz (Path.resolve + is_relative_to).
+- Marka (T-164): MARKA_KLASORU verilmiş ama içinde marka.json yoksa ekranın kendi marka klasörü (derlenmiş ekranın marka/'sı)
+  kullanılır — ekran DA Excel raporları DA (karar tek yerde: etkin_marka_klasoru, uygulama_olustur ayara yazar); günlüğe yazılır.
+  Eskiden her /marka/ isteği 404 olur, ekran sessizce varsayılan markaya düşerdi.
 """
 
 from __future__ import annotations
 
+import logging
 from pathlib import Path
 
 from fastapi import FastAPI, Request
@@ -73,13 +77,30 @@ def _dosya_cevabi(dosya: Path, onbellek: str) -> FileResponse:
                         headers={"Cache-Control": onbellek})
 
 
+def etkin_marka_klasoru(arayuz_klasoru: str, marka_klasoru: str) -> str:
+    """Ekranın ve raporların okuyacağı marka klasörü (T-164) — yalnız ekranı sunucunun sunduğu masaüstü paketinde değişir: MARKA_KLASORU
+    verilmiş ama içinde marka.json yoksa derlenmiş ekranın marka/ klasörü. Karar tek yerde verilir ki ekran ile günün raporu, kanıt
+    paketi, pano ve ay raporu aynı markayı göstersin (eskiden ekran düşüyor, Excel'ler aynı boş klasörü okuyup sessizce logosuz
+    iniyordu). İkisinde de marka.json yoksa klasör olduğu gibi kalır ve günlük bunu söyler (her /marka/ isteği 404)."""
+    if not (arayuz_klasoru and marka_klasoru) or (Path(marka_klasoru) / "marka.json").is_file():
+        return marka_klasoru
+    ekranin = Path(arayuz_klasoru).resolve() / "marka"
+    if (ekranin / "marka.json").is_file():
+        logging.getLogger("parity.arayuz").warning("MARKA_KLASORU içinde marka.json yok; ekran ve raporlar ekranın kendi markasını "
+                                                   "kullanıyor")
+        return str(ekranin)
+    logging.getLogger("parity.arayuz").warning("marka yok: ne MARKA_KLASORU'nda ne ekranın marka klasöründe marka.json var; ekran "
+                                               "ve raporlar varsayılan markayla")
+    return marka_klasoru
+
+
 def arayuzu_bagla(uygulama: FastAPI, arayuz_klasoru: str, marka_klasoru: str = "") -> None:
     """Ekran dosyalarını ve markayı sunan yolu ekler. Bütün API yönlendiricilerinden SONRA çağrılır (yakalayıcı yol en sonda)."""
     kok = Path(arayuz_klasoru).resolve()
     giris = kok / "index.html"
     if not giris.is_file():
         raise RuntimeError(f"ARAYUZ_KLASORU içinde index.html yok: {kok}")  # fail-closed: yanlış klasörle açılmaz
-    marka = Path(marka_klasoru).resolve() if marka_klasoru else kok / "marka"
+    marka = Path(marka_klasoru).resolve() if marka_klasoru else kok / "marka"  # uygulama_olustur etkin_marka_klasoru ile çözdü
     uygulama.add_middleware(_GuvenlikBasliklari)
 
     @uygulama.get("/{yol:path}", include_in_schema=False)

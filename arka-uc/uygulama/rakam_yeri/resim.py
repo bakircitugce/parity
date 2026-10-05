@@ -17,8 +17,7 @@ import logging
 
 from PIL import Image, ImageDraw
 
-from ..okuyucular import ocr
-from .okuma import PDFIUM_KILIDI
+from ..okuyucular import ocr, pdfium_kilidi
 from .yer import Yer
 
 _logger = logging.getLogger("parity.rakam_yeri")
@@ -40,13 +39,9 @@ def _sayfa(icerik: bytes, yer: Yer) -> Image.Image:
             goruntu = ocr.oku(icerik)[0][yer.sayfa - 1]
             oran = CIZIM_OLCEGI * 72 / ocr.DPI
             return goruntu.resize((max(1, round(goruntu.width * oran)), max(1, round(goruntu.height * oran)))).convert("RGB")
-        import pypdfium2 as pdfium  # noqa: PLC0415 — ağır bağımlılık yalnız gerektiğinde
-
-        belge = pdfium.PdfDocument(icerik)
-        try:
-            return belge[yer.sayfa - 1].render(scale=CIZIM_OLCEGI).to_pil().convert("RGB")
-        finally:
-            belge.close()
+        # T-166: PDFium tek kilit ve tek kapı (pdfium_kilidi.py); görüntüden okunan sayfa (yukarısı) kilidini ocr içinde alır.
+        # Sayfa belgede yoksa liste boş: IndexError (eskiden de belge[sayfa - 1] IndexError'dı) → SayfaCizilemedi.
+        return pdfium_kilidi.sayfa_resimleri(icerik, CIZIM_OLCEGI, "RGB", yer.sayfa)[0]
     except Exception as hata:  # noqa: BLE001 — bozuk PDF ya da OCR aracı yok: açık hata (adres koda çevirir)
         _logger.warning("rakamın yeri: sayfa %s çizilemedi (%s)", yer.sayfa, type(hata).__name__)
         raise SayfaCizilemedi(type(hata).__name__) from None
@@ -62,9 +57,9 @@ def isaret_kutusu(yer: Yer, genislik: int, yukseklik: int) -> tuple[int, int, in
 
 
 def ciz(icerik: bytes, yer: Yer) -> bytes:
-    """Sayfanın PNG'si; kutu varsa işaretli. Çizim PDFium kilidiyle (okuma.PDFIUM_KILIDI: PDFium iş parçacığına dayanıklı değil)."""
-    with PDFIUM_KILIDI:
-        resim = _sayfa(icerik, yer)
+    """Sayfanın PNG'si; kutu varsa işaretli. PDFium çağrıları tek kilitle (okuyucular/pdfium_kilidi.py, T-166) — kilit yalnız
+    çizimi kapsar: görüntüden okuma (Tesseract) ve işaretleme dışarıda, başka isteklerin çizimini bekletmez."""
+    resim = _sayfa(icerik, yer)
     kutu = isaret_kutusu(yer, resim.width, resim.height)
     if kutu is not None:
         x0, y0, x1, y1 = kutu

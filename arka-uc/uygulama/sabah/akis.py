@@ -17,6 +17,9 @@ Adımlar canlı (ilerleme.py, iş "sabah": posta_cekiliyor → posta_kaydediliyo
   sabah_baslatildi yalnız BAŞARILI çalışmanın sonunda yazılır: ekran o günün düğmesine bundan "E-postaları yeniden kontrol et" der
   (durum_api.py) — kaydın adı ve nesnesi (günün etiketi) o okumanın dayanağıdır.
 - Gün klasörünün kökü ekranda seçilen yerdir, seçilmediyse ortam ayarı GUN_KLASORU_KOKU (T-135 eki, kok.py).
+- Hangi e-posta bu günün (T-168, Tuğçe'nin yöntemi): arama aralığı önceki mutabakat gününün 00:00'ından şimdiye kadar (pencere.py);
+  karar e-postanın İÇİNDEKİ ekstrenin tarihinden (gun_karari.py) — başka günün e-postası alınmaz (baskaGununEkstresi); içinden tarih
+  okunamayan e-posta geliş saatiyle eski pencerede ise alınır. Okuma önbelleğine yazılanlar bu turda saklanır (commit).
 """
 
 from __future__ import annotations
@@ -26,7 +29,7 @@ import logging
 from collections import Counter
 from collections.abc import Iterable
 from dataclasses import dataclass, field
-from datetime import date
+from datetime import date, datetime
 from pathlib import Path
 
 import psycopg
@@ -44,10 +47,10 @@ from ..mutabakat.kapsam import KapsamHatasi
 from ..mutabakat.saklama import en_eski_ekstre_tarihi
 from ..mutabakat.sorgular import calisma_ozeti
 from ..okuyucular import eposta
-from . import gun_klasoru, secim
+from . import gun_karari, gun_klasoru, secim
 from .kaynak import POSTA_KAYDEDILEMEDI, Pencere, PostaBaglantisi, PostaHatasi, PostaKaynagi, PostaOgesi
 from .kok import etkin_kok
-from .pencere import ayardan
+from .pencere import arama_penceresi, ayardan
 
 gunluk = logging.getLogger("parity.sabah")
 DOSYA_KAYNAGI = {"outlook": "posta", "klasor": "klasor"}  # dosya.kaynak (göç 0004: yukleme · posta · klasor · tbase)
@@ -60,6 +63,7 @@ class Sayac:
     yuklenen: int = 0  # bu turda yüklenen ve belgesi güne giren
     zaten_yuklu: int = 0  # belgeleri zaten bu günde
     baska_gunde: int = 0  # belgeleri bu şirketin başka bir gününde (önce başlatılan gün aldı)
+    baska_gunun: int = 0  # T-168: içindeki ekstre başka güne ait (ya da tarihsiz ve geliş saati günün penceresinde değil): alınmadı
     belgesiz: int = 0  # güne girecek belgesi yok
     okunamayan: int = 0  # kaynakta ya da yüklemede okunamadı
     atlanan_gonderen: int = 0  # pencerede ama gönderen listede yok
@@ -69,7 +73,7 @@ class Sayac:
 
     def disari(self) -> dict[str, int]:
         return {"bulunan": self.bulunan, "kaydedilen": self.kaydedilen, "yuklenen": self.yuklenen, "zatenYuklu": self.zaten_yuklu,
-                "baskaGunde": self.baska_gunde, "belgesiz": self.belgesiz, "okunamayan": self.okunamayan,
+                "baskaGunde": self.baska_gunde, "baskaGununEkstresi": self.baska_gunun, "belgesiz": self.belgesiz, "okunamayan": self.okunamayan,
                 "atlananGonderen": self.atlanan_gonderen, "hatali": sum(self.hatalar.values())}
 
 
@@ -78,30 +82,32 @@ def _alanlar(sayilar: Counter[str]) -> list[dict[str, object]]:
 
 
 def sabahi_baslat(bag: psycopg.Connection, gun: Gun, kullanici: Kullanici, adres: str, ayarlar: Ayarlar, kaynak: PostaKaynagi,
-                  tatiller: Iterable[date] = ()) -> dict[str, object]:
-    """Günün sabah akışı; cevap gövdesi (bkz. dosya başı). Kaynağın hatası PostaHatasi olarak, günün reddi UygulamaHatasi olarak çıkar."""
+                  tatiller: Iterable[date] = (), simdi: datetime | None = None) -> dict[str, object]:
+    """Günün sabah akışı; cevap gövdesi (bkz. dosya başı). Kaynağın hatası PostaHatasi olarak, günün reddi UygulamaHatasi olarak çıkar.
+    `simdi`: arama aralığının sonu (yerel saat; verilmezse şimdi — denemeler sabitler)."""
     ilerleme.basla(gun, "sabah")
     try:
-        return _baslat(bag, gun, kullanici, adres, ayarlar, kaynak, tatiller)
+        return _baslat(bag, gun, kullanici, adres, ayarlar, kaynak, tuple(tatiller), simdi or datetime.now())
     finally:
         ilerleme.bitir(gun)
 
 
 def _baslat(bag: psycopg.Connection, gun: Gun, kullanici: Kullanici, adres: str, ayarlar: Ayarlar, kaynak: PostaKaynagi,
-            tatiller: Iterable[date]) -> dict[str, object]:
+            tatiller: tuple[date, ...], simdi: datetime) -> dict[str, object]:
     try:
         kapaliysa_dur(bag, gun)
     except GunKapali as hata:
         raise UygulamaHatasi(409, "gun_kapali", str(hata)) from None
     bag.rollback()  # gün kilidi bırakılır (bkz. dosya başı)
-    pencere = ayardan(gun.tarih, ayarlar, tatiller)
+    pencere = arama_penceresi(gun.tarih, simdi, tatiller)  # T-168: e-postalar burada aranır, gün içindeki ekstrenin tarihinden
+    klasik = ayardan(gun.tarih, ayarlar, tatiller)  # içinden tarih okunamayan e-posta için geliş saati penceresi (eski kural)
     klasor = gun_klasoru.ac(etkin_kok(bag, ayarlar).yol, gun.tarih)  # ekranda seçilen yer, seçilmediyse ortam ayarı (kok.py)
     sayac = Sayac()
     liste = secim.gondericiler(bag, gun)  # boşsa hiçbir e-posta alınmaz: ekran "listede gönderici yok" der (gondericiSayisi 0)
     ilerleme.adim(gun, "posta_cekiliyor")
     with kaynak.baglan() as baglanti:
-        yuklenecek = _cek_ve_kaydet(bag, gun, baglanti, pencere, klasor.ekstreler, liste, sayac)
-    bag.rollback()  # yalnız okuma yapıldı; yüklemeler kendi işlemlerinde
+        yuklenecek = _cek_ve_kaydet(bag, gun, baglanti, pencere, klasik, klasor.ekstreler, liste, sayac, tatiller)
+    bag.commit()  # günün verisi değişmedi; okuma önbelleğine yazılanlar kalsın (T-58: yüklemede ve günün okumasında yeniden okunmaz)
     for sira, yol in enumerate(yuklenecek, start=1):
         ilerleme.adim(gun, "posta_yukleniyor", sira=sira, toplam=len(yuklenecek))
         _yukle(bag, gun, kullanici, adres, ayarlar, DOSYA_KAYNAGI[kaynak.tur], yol, sayac)
@@ -159,11 +165,12 @@ def _dosyadaki_kimlik(yol: Path) -> tuple[str, str]:
         return "", ozet
 
 
-def _cek_ve_kaydet(bag: psycopg.Connection, gun: Gun, baglanti: PostaBaglantisi, pencere: Pencere, ekstreler: Path,
-                   liste: tuple[str, ...], sayac: Sayac) -> list[Path]:
-    """Pencerenin e-postaları süzülür, alınacaklar gün klasörüne kaydedilir; yüklenecek dosyaların yolları (alınma sırasıyla).
+def _cek_ve_kaydet(bag: psycopg.Connection, gun: Gun, baglanti: PostaBaglantisi, pencere: Pencere, klasik: Pencere, ekstreler: Path,
+                   liste: tuple[str, ...], sayac: Sayac, tatiller: tuple[date, ...]) -> list[Path]:
+    """Arama aralığının e-postaları süzülür, alınacaklar gün klasörüne kaydedilir; yüklenecek dosyaların yolları (alınma sırasıyla).
     Daha önce yüklendi mi kaynağın verdiği ileti kimliğiyle; kaynak vermediyse kaydedilen dosyanın kendi kimliğiyle, o da yoksa dosyanın
-    içerik özetiyle (secim.py)."""
+    içerik özetiyle (secim.py). Bu güne yüklenmemiş e-postanın günü içindeki ekstreden (T-168, _bu_gunun_mu): başka günün e-postası bu
+    günün klasörüne bu turda yazıldıysa geri alınır ve sayılır."""
     toplanan = baglanti.epostalar(pencere)
     sayac.okunamayan += toplanan.okunamayan
     secilen = _alinacaklar(toplanan.ogeler, liste, sayac)
@@ -187,12 +194,27 @@ def _cek_ve_kaydet(bag: psycopg.Connection, gun: Gun, baglanti: PostaBaglantisi,
                     gun_klasoru.sil(yol)
                 sayac.baska_gunde += 1
                 continue
+        if durum != secim.BU_GUNDE and not _bu_gunun_mu(bag, gun, yol, oge, klasik, tatiller):
+            if yeni:
+                gun_klasoru.sil(yol)
+            sayac.baska_gunun += 1
+            continue
         sayac.kaydedilen += int(yeni)
         sayac.zaten_yuklu += int(durum == secim.BU_GUNDE)
         sayac.belgesiz += int(durum == secim.BELGESIZ)
         if durum in secim.YUKLENECEK:
             yuklenecek.append(yol)
     return yuklenecek
+
+
+def _bu_gunun_mu(bag: psycopg.Connection, gun: Gun, yol: Path, oge: PostaOgesi, klasik: Pencere, tatiller: tuple[date, ...]) -> bool:
+    """T-168: e-posta bu günün mü — içindeki ekstrenin tarihinden; içinden tarih okunamazsa geliş saati eski pencerede mi (gun_karari.py)."""
+    try:
+        icerik = yol.read_bytes()
+    except OSError:  # yükleme de okuyamaz ve sayar (_yukle): karar geliş saatinden
+        return klasik.icinde_mi(oge.alindi)
+    sonuc = gun_karari.karar(bag, icerik, gun.tarih, tatiller)
+    return sonuc == gun_karari.BU_GUN or (sonuc == gun_karari.BILINMIYOR and klasik.icinde_mi(oge.alindi))
 
 
 def _yukle(bag: psycopg.Connection, gun: Gun, kullanici: Kullanici, adres: str, ayarlar: Ayarlar, dosya_kaynagi: str, yol: Path,

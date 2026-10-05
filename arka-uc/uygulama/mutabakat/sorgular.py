@@ -25,6 +25,25 @@ def tutar_metni(tutar: object) -> str | None:
     return None if tutar is None else duz_yaz(tutar)  # type: ignore[arg-type]
 
 
+# 🔴 T-147 (ürün sahibi 04.10 gece): payroll hesabı — ekstresi gelmemiş, hesap listesinde ay sonu istisnası işaretli — motorun kodu
+# ekstre_yok kalır, ekranda PAYROLL yazar ve İNCELENECEK de AÇIK da sayılmaz (banka bu hesaba ekstre göndermez). Kural tek yerde:
+# ekranın payrollMu'su (arayuz/src/gun/sonuclar.ts) ile aynı; günün özeti, liste, takvim, Bana gelenler ve Pano buradan sayar.
+PAYROLL_KOSULU = "m.sonuc = 'ekstre_yok' AND h.ay_sonu_istisnasi"
+
+
+def payroll_mu(sonuc: object, istisna: object) -> bool:
+    """Bir sonuç satırı payroll mu (PAYROLL_KOSULU'nun Python'daki aynısı)."""
+    return sonuc == "ekstre_yok" and bool(istisna)
+
+
+def calisma_sayilari(bag: psycopg.Connection, calisma: int) -> tuple[dict[str, int], int]:
+    """Çalıştırmanın sonuç koduna göre HAM sayıları (motorun kodu) ve payroll sayısı (sayilar['ekstre_yok']'un içindedir)."""
+    sayilar = dict(bag.execute("SELECT sonuc, count(*) FROM mutabakat WHERE calisma_id = %s GROUP BY sonuc", (calisma,)).fetchall())
+    payroll = bag.execute(f"SELECT count(*) FROM mutabakat m JOIN hesap h ON h.id = m.hesap_id WHERE m.calisma_id = %s AND {PAYROLL_KOSULU}",
+                          (calisma,)).fetchone()[0]
+    return sayilar, int(payroll)
+
+
 _OZET = ("SELECT c.id, c.baslatildi, c.rapor_dosyasi, c.uyarilar, c.ayarlar, k.kullanici_adi, c.baslatan_ad_soyad FROM mutabakat_calismasi c "
           "LEFT JOIN kullanici k ON k.id = c.baslatan_id ")
 
@@ -44,11 +63,12 @@ def _ozet(bag: psycopg.Connection, satir: tuple | None) -> dict[str, object] | N
     if satir is None:
         return None
     kimlik, zaman, rapor, uyarilar, ayarlar, baslatan, baslatan_ad_soyad = satir
-    sayilar = dict(bag.execute("SELECT sonuc, count(*) FROM mutabakat WHERE calisma_id = %s GROUP BY sonuc", (kimlik,)).fetchall())
+    sayilar, payroll = calisma_sayilari(bag, kimlik)
     # T-88: T-96'dan önceki kalıpsız uyarı kalıbına çözülür (cümle aynı kalır): İngilizce ekran ve rapor eski günü de kendi dilinde yazar.
     # T-89: "baslatanAdSoyad" çalıştıranın çalıştırma anındaki ad soyadı (boş: eski kayıt ya da adı yoktu); "baslatan" kimliktir (kullanıcı adı)
     return {"id": kimlik, "baslatildi": zaman.isoformat(), "baslatan": baslatan or "", "baslatanAdSoyad": baslatan_ad_soyad, "raporDosyasi": rapor,
-            "uyarilar": None if uyarilar is None else [eski_kaydi_coz(u) for u in uyarilar], "ayarlar": ayarlar, "sayilar": sayilar}
+            "uyarilar": None if uyarilar is None else [eski_kaydi_coz(u) for u in uyarilar], "ayarlar": ayarlar, "sayilar": sayilar,
+            "payroll": payroll}  # T-147: sayilar ham (motorun kodu); payroll ekstre_yok'un içinde, incelenecek sayılmaz
 
 
 def neden_metni(sebep: str, ayrinti: dict[str, object], dil: str) -> str:
@@ -157,3 +177,9 @@ def genis_excel_yalniz_yonetici(bag: psycopg.Connection) -> bool:
     Ekranın gün gövdesi (api.py: kartı gizler) ve raporun indirme ucu (rapor/api.py: 403) AYNI yerden okur; ikisi ayrışmasın.
     Tek sorgu, kilitsiz: bayrak sonucu etkilemez, çalıştırmanın ayar özetine girmez."""
     return bool(bag.execute("SELECT genis_excel_yalniz_yonetici FROM ayarlar").fetchone()[0])
+
+
+def ay_raporu_yalniz_yonetici(bag: psycopg.Connection) -> bool:
+    """Ayar: ayın Excel raporunu yalnız yönetici mi indirebilir (T-155, göç 0031; varsayılan kapalı = herkes)? Aylık sayfasının
+    gövdesi (ay_api.py: düğmeyi gizler) ve raporun indirme ucu (rapor/api.py: 403) AYNI yerden okur; ikisi ayrışmasın."""
+    return bool(bag.execute("SELECT ay_raporu_yalniz_yonetici FROM ayarlar").fetchone()[0])

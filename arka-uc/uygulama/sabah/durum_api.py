@@ -6,6 +6,9 @@ yönetici; öteki roller 403 — api.py YAZAN):
   GET /api/gunler/{tarih}/sabah   kartın durumu: bu gün sabah en son ne zaman başarıyla çalıştı (sonKontrol; yoksa null) ve gün
                                   klasörlerinin kökü (klasor: {yol, secildi}; secildi false iken ekran sabahtan önce yerini sorar)
   PUT /api/sabah/klasor {yol}     kökün yerini seçer ya da değiştirir (kok.py dener ve kalıcı yapar; denetim kaydı gun_klasoru_secildi)
+  POST /api/sabah/klasor/sec {baslangic}  T-162: Windows'un klasör seçme penceresini açar (klasor_secici.py; yalnız ayar KLASOR_SECICI
+                                  açıkken, değilse 404) ve seçilen yolu döner ({yol}; vazgeçilirse null). Hiçbir şey kaydetmez: ekran
+                                  yolu alana yazar, kaydetmek PUT'un işidir (denetim kaydı orada).
 
 - "Sabah çalıştı mı"nın kaynağı denetim kaydındaki sabah_baslatildi'dir (akis.py: yalnız BAŞARILI çalışmanın sonunda, işin kendi
   işleminde yazılır; başarısız deneme sabah_baslatilamadi'dır). Neden bu, dosya.kaynak='posta' değil: e-postaların henüz gelmediği bir
@@ -27,12 +30,13 @@ import psycopg
 from fastapi import APIRouter, Depends, Request
 from pydantic import BaseModel, Field
 
+from ..hatalar import UygulamaHatasi
 from ..kullanicilar import Kullanici
 from ..mutabakat.gun import Gun
 from ..oturum import istemci_adresi
 from ..sirketler import Sirket, secili_sirket
 from ..veritabani import baglanti
-from . import kok
+from . import klasor_secici, kok
 from .api import YAZAN, sabah_acik
 
 yonlendirici = APIRouter()
@@ -40,6 +44,16 @@ yonlendirici = APIRouter()
 
 class KlasorIstegi(BaseModel):
     yol: str = Field(max_length=4000)  # asıl sınır kok.EN_UZUN (kendi koduyla 422); bu yalnız aşırı büyük gövdeyi baştan keser
+
+
+def secici_acik(istek: Request) -> None:
+    """Bağımlılık (T-162): ayar KLASOR_SECICI kapalıyken uç yok (404) — sabah_acik gibi oturum ve rol denetiminden önce."""
+    if not getattr(istek.app.state.ayarlar, "klasor_secici", False):
+        raise UygulamaHatasi(404, "bulunamadi", "Klasör seçme penceresi bu kurulumda yok (ayar KLASOR_SECICI)")
+
+
+class SecimIstegi(BaseModel):
+    baslangic: str = Field(default="", max_length=4000)  # pencerenin açılacağı klasör (ekranın alanındaki yol); boşsa Windows seçer
 
 
 def son_kontrol(bag: psycopg.Connection, gun: Gun) -> str | None:
@@ -67,3 +81,9 @@ def klasoru_sec(govde: KlasorIstegi, istek: Request, kullanici: Kullanici = Depe
     sonuc = kok.kaydet(bag, istek.app.state.ayarlar, yeni, kullanici, istemci_adresi(istek))
     bag.commit()
     return sonuc.disari()
+
+
+@yonlendirici.post("/api/sabah/klasor/sec", dependencies=[Depends(sabah_acik), Depends(secici_acik), Depends(YAZAN)])
+def klasoru_pencereden_sec(govde: SecimIstegi) -> dict[str, object]:
+    """T-162: klasör seçme penceresi (bkz. dosya başı ve klasor_secici.py). Ayar kapalıyken 404 (secici_acik); seçilen yol ya da null."""
+    return {"yol": klasor_secici.sec(govde.baslangic)}

@@ -22,6 +22,7 @@ from fastapi import APIRouter, Depends, Request, Response
 from pydantic import BaseModel, Field
 
 from . import denetim, giris_denemesi, kullanicilar
+from .ayarlar import Ayarlar
 from .hatalar import UygulamaHatasi
 from .kullanicilar import Kullanici
 from .sabah import ayar as sabah_ayar
@@ -112,7 +113,7 @@ def giris(govde: GirisIstegi, istek: Request, cevap: Response, bag: psycopg.Conn
     bag.commit()
     cevap.set_cookie(CEREZ, belirtec, max_age=ayar.oturum_suresi_dk * 60, httponly=True, samesite="strict",
                      secure=ayar.cerez_guvenli, path="/")
-    return sabah_ayar.oturuma_ekle(kullanici.disari(), ayar)  # T-135: ayar açıkken "sabahTekTus"; kapalıyken gövde aynen
+    return oturum_govdesi(kullanici, ayar)
 
 
 @yonlendirici.post("/api/oturum/cikis", status_code=204)
@@ -127,5 +128,15 @@ def cikis(istek: Request, cevap: Response, bag: psycopg.Connection = Depends(bag
 
 @yonlendirici.get("/api/oturum/ben")
 def ben(istek: Request, kullanici: Kullanici = Depends(gecerli_kullanici)) -> dict[str, object]:
-    """Oturumdaki kullanıcı; oturum yoksa 401. T-135: sabah tek tuş açıkken "sabahTekTus" (sabah/ayar.py); kapalıyken gövde aynen."""
-    return sabah_ayar.oturuma_ekle(kullanici.disari(), istek.app.state.ayarlar)
+    """Oturumdaki kullanıcı; oturum yoksa 401. Gövde girişinkiyle aynı (oturum_govdesi)."""
+    return oturum_govdesi(kullanici, istek.app.state.ayarlar)
+
+
+def oturum_govdesi(kullanici: Kullanici, ayar: Ayarlar) -> dict[str, object]:
+    """Girişin ve "ben"in kullanıcı gövdesi (ikisi aynı). T-135: sabah tek tuş açıkken "sabahTekTus" (sabah/ayar.py). T-154: fotoğraf
+    zorunluyken (ayar FOTOGRAF_ZORUNLU) yönetici dışındaki kişide "fotografZorunlu": true — ekran fotoğrafı olmayana önce yükleme
+    sayfasını açar (kapı ekrandadır: fotoğraf bir güvenlik denetimi değil, kimin ne yaptığını göstermek içindir). Kapalıyken gövde aynen."""
+    govde = sabah_ayar.oturuma_ekle(kullanici.disari(), ayar)
+    if ayar.fotograf_zorunlu and kullanici.rol != "yonetici":
+        govde["fotografZorunlu"] = True
+    return govde

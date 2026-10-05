@@ -4,7 +4,7 @@ raporda Türkçe yazılıyordu. Uyarıların ayrıntısı da raporun dilinde (ac
 değer olarak kaydedilir, İngilizce rapor cümleyi değerlerden kurar; dilden bağımsız ayrıntı (dosya adı, IBAN) olduğu gibi yazılır.
 T-57: uyarı türü, dosya türü ve tarih bazı raporda da ekrandaki adlarıyla (gun.tr/en.ts `uyari`, `dosyaTuru`; yonetim.tr/en.ts
 tarih bazı) — önceden ham kod ("secimle_disarida", "tbase_raporu", "islem") İngilizce raporda da görünüyordu. Ekranla aynı kaldıkları
-testler/test_sozluk_esligi.py'de ölçülür (SONUC, EKIP, TEYIT_KAYNAGI, UYARI, DOSYA_TURU).
+testler/test_sozluk_esligi.py'de ölçülür (SONUC, EKIP, TEYIT_KAYNAGI, UYARI, DOSYA_TURU, PAYROLL).
 """
 
 from __future__ import annotations
@@ -19,6 +19,10 @@ SONUC = {
            "raporda_yok": "NOT IN REPORT", "bakiye_bos": "EMPTY BALANCE", "yanlis_gun": "WRONG DATE", "mukerrer_belge": "DUPLICATE DOCUMENT",
            "para_birimi_farkli": "CURRENCY MISMATCH"},
 }
+# T-147: payroll hesabının (ekstre_yok + listede ay sonu istisnası) rozeti. Sonuç kodu DEĞİL — motorun kodu ekstre_yok kalır; SONUC
+# ekranın sonuç adlarıyla birebir ölçülür (sonucKodu), payroll oraya girerse eşlik bozulur (🔴 T-147b'de girmişti, tam koşu yakaladı).
+# Ekrandaki karşılığı gun.tr/en.ts → gun.toplama.beklenmezRozet (test_sozluk_esligi ölçer).
+PAYROLL = {"tr": "PAYROLL", "en": "PAYROLL"}
 TUTMAYAN = {
     "tr": {"": "", "banka": "Banka", "tbase": "T-Base", "sap": "SAP", "hepsi": "Üçü de farklı"},
     "en": {"": "", "banka": "Bank", "tbase": "T-Base", "sap": "SAP", "hepsi": "All three differ"},

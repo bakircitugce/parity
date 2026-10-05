@@ -104,21 +104,52 @@ def _okunamadi(icerik: bytes, istenen: Istenen) -> Yer:
 
 
 _okumalar: OrderedDict[tuple[str, str], OkumaSonucu | OkumaHatasi] = OrderedDict()
+# T-166 incelemesi: geniş PDFium kilidi kalkınca okuma önbelleği korumasız kalmıştı — aynı belgenin iki rakamına aynı anda tıklanınca
+# belge iki kez okunurdu (görüntüden okunan belgede hücre yeniden okumaları ikiye katlanır). Belge başına kilit: aynı belge bir kez
+# okunur, başka belgeler ve önbellekteki belgeler beklemez. Sözlükler _sozluk_kilidi ile, yalnız kısa anlarda tutulur. Belge kilidi
+# altındayken PDFium kilidi alınabilir; tersi hiçbir yerde yok (kilitlenme olmaz).
+_sozluk_kilidi = threading.Lock()
+
+
+class _BelgeKilidi:
+    """Bir belgenin okuma kilidi ve onu tutan / bekleyen istek sayısı (sayı sıfıra inince sözlükten düşer: sözlük büyümez)."""
+
+    __slots__ = ("kilit", "kullanan")
+
+    def __init__(self) -> None:
+        self.kilit, self.kullanan = threading.Lock(), 0
+
+
+_belge_kilitleri: dict[tuple[str, str], _BelgeKilidi] = {}
 
 
 def _okuma(icerik: bytes, istenen: Istenen) -> OkumaSonucu:
     """Belgenin günün okumasıyla aynı yoldan okunuşu; aynı belgenin öteki rakamı için yeniden okunmaz (en çok _OKUMA_BOYU belge;
     görüntüden okunan çok hesaplı belgede okuyucunun hücre yeniden okumaları saniyeler sürer). Okunamama da hatırlanır."""
     anahtar = (istenen.ozet, istenen.bicim)
-    if anahtar not in _okumalar:
-        try:
-            _okumalar[anahtar] = ekstre_okuyucu.okuma_sonucu(icerik, istenen.bicim)
-        except OkumaHatasi as hata:
-            _okumalar[anahtar] = hata
-        while len(_okumalar) > _OKUMA_BOYU:
-            _okumalar.popitem(last=False)
-    _okumalar.move_to_end(anahtar)
-    sonuc = _okumalar[anahtar]
+    with _sozluk_kilidi:
+        belge = _belge_kilitleri.setdefault(anahtar, _BelgeKilidi())
+        belge.kullanan += 1
+    try:
+        with belge.kilit:
+            with _sozluk_kilidi:
+                sonuc = _okumalar.get(anahtar)
+                if sonuc is not None:
+                    _okumalar.move_to_end(anahtar)
+            if sonuc is None:
+                try:
+                    sonuc = ekstre_okuyucu.okuma_sonucu(icerik, istenen.bicim)
+                except OkumaHatasi as hata:
+                    sonuc = hata
+                with _sozluk_kilidi:
+                    _okumalar[anahtar] = sonuc
+                    while len(_okumalar) > _OKUMA_BOYU:
+                        _okumalar.popitem(last=False)
+    finally:
+        with _sozluk_kilidi:
+            belge.kullanan -= 1
+            if belge.kullanan == 0:
+                del _belge_kilitleri[anahtar]
     if isinstance(sonuc, OkumaHatasi):
         raise OkumaHatasi(sonuc.kod, str(sonuc), sonuc.satir)
     return sonuc
@@ -150,9 +181,8 @@ def yer_bul(icerik: bytes, istenen: Istenen) -> Yer:
 
 _onbellek: OrderedDict[Istenen, Yer] = OrderedDict()
 _kilit = threading.Lock()
-# PDFium iş parçacığına dayanıklı değildir (pypdfium2 belgesi: "PDFium is inherently not thread-safe"); adresler iş parçacığı havuzunda
-# koşar. Bu paketin PDFium'a dokunan işleri (yeniden okuma, kutu, sayfa çizimi — resim.py) bu kilitle sırayla yürür.
-PDFIUM_KILIDI = threading.Lock()
+# PDFium iş parçacığına dayanıklı değildir: süreç çapında TEK kilit okuyucular/pdfium_kilidi.py'de (T-166). Eskiden bu paketin kendi
+# kilidiydi ve okuma yolunu (ocr) kapsamıyordu. PDFium'a dokunan yerler (pdf_yeri, resim, ocr) kilidi kendileri alır.
 
 
 def yer_bul_onbellekli(icerik: bytes, istenen: Istenen) -> Yer:
@@ -161,8 +191,7 @@ def yer_bul_onbellekli(icerik: bytes, istenen: Istenen) -> Yer:
         if istenen in _onbellek:
             _onbellek.move_to_end(istenen)
             return _onbellek[istenen]
-    with PDFIUM_KILIDI:
-        yer = yer_bul(icerik, istenen)
+    yer = yer_bul(icerik, istenen)  # PDFium çağrıları kendi içlerinde kilitli (T-166); görüntüden okuma başkalarını bekletmez
     with _kilit:
         _onbellek[istenen] = yer
         while len(_onbellek) > _ONBELLEK_BOYU:

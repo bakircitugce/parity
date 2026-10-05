@@ -51,10 +51,13 @@ def okuyucular() -> tuple[PdfOkuyucu, ...]:
     from .vakifbank import VAKIFBANK
     from .yapikredi import YAPIKREDI
     from .yapikredi_hareket_detay import YAPIKREDI_HAREKET_DETAY
+    from .ziraat_pdf import ZIRAAT_PDF
 
     # Akbank "HESAP HAREKETLERİ" dökümü (T-121) METİNLİ bir PDF'tir ("HESAP HAREKETLERİ" + "B/A" başlığı); Akbank'ın günlük özeti kodlu yazı
     # tipiyle metin vermez ve OCR listesindeki AKBANK'a gider — ikisi aynı bankanın ayrı belgeleridir, listeleri de ayrıdır
-    return (YAPIKREDI, VAKIFBANK, CITI, GARANTI_DOVIZ, QNB, DENIZBANK, CITI_LONDRA, ISBANKASI_PDF, YAPIKREDI_HAREKET_DETAY, AKBANK_HAREKETLER)
+    # Ziraat "Müşteri Hesap Ekstresi" (T-152) metinli PDF'tir; Ziraat'ın görüntü belgesi OCR listesindeki ZIRAAT'a gider
+    return (YAPIKREDI, VAKIFBANK, CITI, GARANTI_DOVIZ, QNB, DENIZBANK, CITI_LONDRA, ISBANKASI_PDF, YAPIKREDI_HAREKET_DETAY, AKBANK_HAREKETLER,
+            ZIRAAT_PDF)
 
 
 def ocr_okuyucular() -> tuple[OcrOkuyucu, ...]:

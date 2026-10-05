@@ -83,20 +83,28 @@ _XML_PAKET_ILISKI = "{http://schemas.openxmlformats.org/package/2006/relationshi
 _HUCRE_ADI = re.compile(r"^([A-Z]+)(\d+)$")
 
 
-def _ilk_sayfa_yolu(arsiv: zipfile.ZipFile) -> str | None:
-    """Çalışma kitabının ilk sayfasının arşivdeki yolu (workbook.xml → ilişkiler)."""
+def _sayfa_yollari(arsiv: zipfile.ZipFile) -> list[str]:
+    """Çalışma kitabının sayfalarının arşivdeki yolları, kitaptaki sırayla (workbook.xml → ilişkiler); yapı beklenmedikse boş.
+    Yalnız çalışma sayfaları (xl/worksheets/…): grafik sayfası openpyxl'in `worksheets` listesinde de yoktur, sıra onunla aynı kalır."""
     try:
         kitap = ElementTree.fromstring(arsiv.read("xl/workbook.xml"))
         iliskiler = ElementTree.fromstring(arsiv.read("xl/_rels/workbook.xml.rels"))
     except (KeyError, ElementTree.ParseError):
-        return None
-    sayfa = kitap.find(f"{_XML_ANA}sheets/{_XML_ANA}sheet")
-    kimlik = sayfa.get(f"{_XML_ILISKI}id") if sayfa is not None else None
-    for iliski in iliskiler.iter(f"{_XML_PAKET_ILISKI}Relationship"):
-        if kimlik and iliski.get("Id") == kimlik:
-            hedef = iliski.get("Target", "")
-            return hedef.lstrip("/") if hedef.startswith("/") else f"xl/{hedef}"
-    return None
+        return []
+    hedefler = {i.get("Id"): i.get("Target", "") for i in iliskiler.iter(f"{_XML_PAKET_ILISKI}Relationship")}
+    yollar = []
+    for sayfa in kitap.iter(f"{_XML_ANA}sheet"):
+        hedef = hedefler.get(sayfa.get(f"{_XML_ILISKI}id")) or ""
+        yol = hedef.lstrip("/") if hedef.startswith("/") else f"xl/{hedef}"
+        if hedef and yol.startswith("xl/worksheets/"):
+            yollar.append(yol)
+    return yollar
+
+
+def _ilk_sayfa_yolu(arsiv: zipfile.ZipFile) -> str | None:
+    """Çalışma kitabının ilk sayfasının arşivdeki yolu (workbook.xml → ilişkiler)."""
+    yollar = _sayfa_yollari(arsiv)
+    return yollar[0] if yollar else None
 
 
 def _hucre_konumu(ad: str) -> tuple[int, int] | None:
@@ -109,14 +117,14 @@ def _hucre_konumu(ad: str) -> tuple[int, int] | None:
     return int(e.group(2)), sutun
 
 
-def _ham_sayilar(icerik: bytes) -> dict[tuple[int, int], str]:
-    """İlk sayfanın sayı hücrelerinin ham yazımı: {(satır, sütun): "1234.56"}. Yapı beklenmedikse boş sözlük."""
+def _ham_sayilar(icerik: bytes, sira: int = 0) -> dict[tuple[int, int], str]:
+    """`sira`. sayfanın (0: ilk) sayı hücrelerinin ham yazımı: {(satır, sütun): "1234.56"}. Yapı beklenmedikse boş sözlük."""
     try:
         with zipfile.ZipFile(io.BytesIO(icerik)) as arsiv:
-            yol = _ilk_sayfa_yolu(arsiv)
-            if yol is None:
+            yollar = _sayfa_yollari(arsiv)
+            if sira >= len(yollar):
                 return {}
-            veri = arsiv.read(yol)
+            veri = arsiv.read(yollar[sira])
     except (zipfile.BadZipFile, KeyError):
         return {}
     ham: dict[tuple[int, int], str] = {}
@@ -150,6 +158,21 @@ def satirlari_oku(icerik: bytes, bicim: str) -> list[list[object]]:
 
 
 def _excel_satirlari(icerik: bytes) -> list[list[object]]:
+    return _excel_sayfalari(icerik, hepsi=False)[0]
+
+
+def sayfalari_oku(icerik: bytes, bicim: str) -> list[list[list[object]]]:
+    """Dosyanın bütün sayfalarının satırları: Excel'de (xlsx) her sayfa ayrı, kitaptaki sırayla; öteki biçimler tek sayfa.
+    🔴 T-151 (28.02.2026, İş Bankası "HESAP ÖZETİ" Excel'i): her sayfa bir hesaptı; yalnız ilk sayfa okunduğu için ikinci hesap
+    sessizce okunmadan kalıyordu. Çok sayfalı okuyucu (ekstre.okuma_sonucu) sonraki sayfaları buradan alır."""
+    if bicim == "xlsx":
+        return _excel_sayfalari(icerik, hepsi=True)
+    return [satirlari_oku(icerik, bicim)]
+
+
+def _excel_sayfalari(icerik: bytes, hepsi: bool) -> list[list[list[object]]]:
+    """Excel sayfalarının satırları; `hepsi` değilse yalnız ilk sayfa (tek elemanlı liste). openpyxl'in açamadığı sade
+    SpreadsheetML'de (Ziraat, T-52) yalnız ilk sayfa."""
     try:
         degerler = load_workbook(io.BytesIO(icerik), read_only=True, data_only=True)
         formuller = load_workbook(io.BytesIO(icerik), read_only=True, data_only=False)
@@ -157,22 +180,27 @@ def _excel_satirlari(icerik: bytes) -> list[list[object]]:
         yalin = _yalin_xlsx_satirlari(icerik)
         if yalin is None:
             raise teknik_hata("xlsx_acilamadi", hata) from None  # T-102: istisnanın adı günlükte, cümlede değil
-        return yalin
-    ham = _ham_sayilar(icerik)
+        return [yalin]
     try:
-        satirlar = []
-        for satir_no, (deger_satiri, formul_satiri) in enumerate(zip(degerler.worksheets[0].iter_rows(values_only=True),
-                                                                   formuller.worksheets[0].iter_rows(values_only=True)), start=1):
-            satir: list[object] = []
-            for sutun_no, (d, f) in enumerate(zip(deger_satiri, formul_satiri), start=1):
-                if d is None and isinstance(f, str) and f.startswith("="):
-                    satir.append(HESAPLANMAMIS)
-                elif isinstance(d, (int, float)) and not isinstance(d, bool) and (satir_no, sutun_no) in ham:
-                    satir.append(HamSayi(ham[(satir_no, sutun_no)]))  # float'a değil, dosyadaki yazıma bakılır
-                else:
-                    satir.append(d)
-            satirlar.append(satir)
-        return satirlar
+        sayfalar = []
+        for sira, (deger_sayfasi, formul_sayfasi) in enumerate(zip(degerler.worksheets, formuller.worksheets)):
+            if sira > 0 and not hepsi:
+                break
+            ham = _ham_sayilar(icerik, sira)
+            satirlar = []
+            for satir_no, (deger_satiri, formul_satiri) in enumerate(zip(deger_sayfasi.iter_rows(values_only=True),
+                                                                       formul_sayfasi.iter_rows(values_only=True)), start=1):
+                satir: list[object] = []
+                for sutun_no, (d, f) in enumerate(zip(deger_satiri, formul_satiri), start=1):
+                    if d is None and isinstance(f, str) and f.startswith("="):
+                        satir.append(HESAPLANMAMIS)
+                    elif isinstance(d, (int, float)) and not isinstance(d, bool) and (satir_no, sutun_no) in ham:
+                        satir.append(HamSayi(ham[(satir_no, sutun_no)]))  # float'a değil, dosyadaki yazıma bakılır
+                    else:
+                        satir.append(d)
+                satirlar.append(satir)
+            sayfalar.append(satirlar)
+        return sayfalar or [[]]
     finally:
         degerler.close()
         formuller.close()

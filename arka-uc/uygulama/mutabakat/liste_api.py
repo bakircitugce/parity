@@ -43,7 +43,7 @@ def gun_ozeti_ve_onayi(bag: psycopg.Connection, gun: Gun) -> tuple[dict[str, obj
     tbase = bool(dosya) and bool(bag.execute(TBASE_VAR, (gun.sirket_id, gun.tarih)).fetchone()[0])
     satir: dict[str, object] = {
         **gun.disari(), "dosyaSayisi": dosya, "tbaseVar": tbase, "oklar": sorted(gecerli_oklar(bag, gun)),
-        "calisma": {"id": ozet["id"], "baslatildi": ozet["baslatildi"], "sayilar": ozet["sayilar"]} if ozet else None,
+        "calisma": {"id": ozet["id"], "baslatildi": ozet["baslatildi"], "sayilar": ozet["sayilar"], "payroll": ozet["payroll"]} if ozet else None,
         "kapali": gun_kapali_mi(bag, gun),
         "siradaki": onay["siradaki"] if onay else None,
     }

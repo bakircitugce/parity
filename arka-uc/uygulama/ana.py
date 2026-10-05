@@ -14,6 +14,7 @@ eksik ekstre taslağı bayrağı (T-134, EKSIK_EKSTRE_TASLAGI) da aynı yolla (e
 
 from __future__ import annotations
 
+import dataclasses
 import logging
 from collections.abc import AsyncIterator, Callable
 from contextlib import asynccontextmanager
@@ -37,7 +38,7 @@ from .rapor import api as rapor_api
 from .rakam_yeri import api as rakam_yeri_api  # T-132 rakamın yeri: GET /api/gunler/{tarih}/rakam-yeri (ayar kapalıyken 404)
 from .sabah import api as sabah_api  # T-135 sabah tek tuş: POST /api/gunler/{tarih}/sabah-baslat (ayar kapalıyken 404)
 from .sabah import durum_api as sabah_durum_api  # T-135 eki: GET /api/gunler/{tarih}/sabah, PUT /api/sabah/klasor (ayar kapalıyken 404)
-from .arayuz_sunumu import arayuzu_bagla
+from .arayuz_sunumu import arayuzu_bagla, etkin_marka_klasoru
 from .ayarlar import Ayarlar, ayarlari_oku
 from .gizlilik import gizli_ayikla
 from .hatalar import hata_isleyicileri_kur
@@ -71,6 +72,8 @@ def uygulama_olustur(
     `goc_dizini` testlerde geçici göç klasörü verir.
     """
     ayar = ayarlar or ayarlari_oku()
+    if ayar.arayuz_klasoru:  # T-164 masaüstü paketi: ekran ve Excel raporları aynı marka klasörünü okur (karar tek yerde)
+        ayar = dataclasses.replace(ayar, marka_klasoru=etkin_marka_klasoru(ayar.arayuz_klasoru, ayar.marka_klasoru))
     gunluk_suzgeci.kur(_sirlar(ayar))
 
     def _acilis(uyg: FastAPI) -> None:

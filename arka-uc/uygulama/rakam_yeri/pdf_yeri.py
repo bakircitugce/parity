@@ -22,7 +22,7 @@ import ctypes
 import logging
 from decimal import Decimal
 
-from ..okuyucular import pdf_metin
+from ..okuyucular import pdf_metin, pdfium_kilidi
 from . import sayi
 from .yer import Yer, birlesik_kutu, okunamadi
 
@@ -38,7 +38,12 @@ def _pdfium():  # type: ignore[no-untyped-def]
 
 
 def sayfa_sayisi(icerik: bytes) -> int | None:
-    """PDF'in sayfa sayısı; açılamazsa None."""
+    """PDF'in sayfa sayısı; açılamazsa None. PDFium tek kilitle (okuyucular/pdfium_kilidi.py, T-166)."""
+    with pdfium_kilidi.KILIT:
+        return _sayfa_sayisi(icerik)
+
+
+def _sayfa_sayisi(icerik: bytes) -> int | None:
     pdfium, _ = _pdfium()
     try:
         belge = pdfium.PdfDocument(icerik)
@@ -135,10 +140,21 @@ def _tek_yazim(pdf_sayfasi: _Sayfa, satir_metni: str, sayfa_metinleri: list[str]
 
 
 def bul(icerik: bytes, sayfa: int, satir_no: int, duzen: bool, deger: Decimal) -> Yer:
-    """Okuyucunun (`satir_no`, `sayfa`) satırındaki `deger` tutarının yeri. `duzen`: okuyucunun metin kipi (pdf_metin.satirlar)."""
-    pdfium, pdfium_c = _pdfium()
+    """Okuyucunun (`satir_no`, `sayfa`) satırındaki `deger` tutarının yeri. `duzen`: okuyucunun metin kipi (pdf_metin.satirlar).
+    PDFium tek kilitle (okuyucular/pdfium_kilidi.py, T-166): belgenin açılışından kapanışına kadar. Okuyucunun metni (pypdf, saf
+    Python; büyük belgede saniyeler) kilitten ÖNCE çıkarılır: o sırada süreçteki sayfa çizimleri (Oku, Toplama) beklemesin."""
     try:
         satirlar = [s for s in pdf_metin.satirlar(icerik, duzen=duzen) if s.sayfa == sayfa]
+    except Exception as hata:  # noqa: BLE001 — okuma anında okunan belge artık okunmuyorsa yer gösterilemez: ekran "okunamadi" der
+        _logger.warning("rakamın yeri: PDF açılamadı (%s)", type(hata).__name__)
+        return okunamadi()
+    with pdfium_kilidi.KILIT:
+        return _bul(icerik, sayfa, satir_no, satirlar, deger)
+
+
+def _bul(icerik: bytes, sayfa: int, satir_no: int, satirlar: list[pdf_metin.Satir], deger: Decimal) -> Yer:
+    pdfium, pdfium_c = _pdfium()
+    try:
         belge = pdfium.PdfDocument(icerik)
     except Exception as hata:  # noqa: BLE001 — okuma anında açılan belge artık açılmıyorsa yer gösterilemez: ekran "okunamadi" der
         _logger.warning("rakamın yeri: PDF açılamadı (%s)", type(hata).__name__)

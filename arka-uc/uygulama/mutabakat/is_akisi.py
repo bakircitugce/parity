@@ -33,6 +33,7 @@ from .gun import Gun
 from .gun_durumu import calismayi_bozar, gecerli_calisma, gecerli_oklar, gunu_kilitle
 from .kapanislar import son_yeniden_acma
 from .onaylar import KADEMELER, gorulen_mi, onay_durumu
+from .sorgular import calisma_sayilari
 from .teyit import teyit_var_mi
 
 
@@ -85,16 +86,16 @@ def gelen_isler(bag: psycopg.Connection, kullanici: Kullanici, sirket_idleri: li
                 "WHERE c.durum = 'gecerli' AND c.sirket_id = ANY(%s) ORDER BY c.tarih DESC, s.kod", (sirket_idleri,)).fetchall():
             durum = onay_durumu(bag, calisma)
             if durum["siradaki"] == kullanici.rol and all(v["kullaniciAdi"] != kullanici.kullanici_adi for v in durum["verilen"]):  # type: ignore[union-attr]
-                sayilar = dict(bag.execute("SELECT sonuc, count(*) FROM mutabakat WHERE calisma_id = %s GROUP BY sonuc", (calisma,)).fetchall())
+                sayilar, payroll = calisma_sayilari(bag, calisma)
                 ilk_adim = durum["siradaki"] == durum["kademeler"][0]  # type: ignore[index]
                 tur = "teyit_bekleniyor" if ilk_adim and not teyit_var_mi(gecerli_oklar(bag, Gun(sirket_id, kod, tarih))) else "onay_bekliyor"
                 isler.append(_isaretle(bag, Gun(sirket_id, kod, tarih), {
                     "tarih": tarih.isoformat(), "sirket": kod, "tur": tur, "kademe": durum["siradaki"],
-                    "zaman": baslatildi.isoformat(), "sayilar": sayilar, "verilen": durum["verilen"], "geriGonderme": None}))
+                    "zaman": baslatildi.isoformat(), "sayilar": sayilar, "payroll": payroll, "verilen": durum["verilen"], "geriGonderme": None}))
     if kullanici.rol in ("hazirlayan", "yonetici"):
         for gun in _karsilastirma_bekleyenler(bag, sirket_idleri):  # T-106: yeniden açıldı, henüz karşılaştırılmadı
             isler.append(_isaretle(bag, gun, {"tarih": gun.tarih.isoformat(), "sirket": gun.sirket_kodu, "tur": "karsilastirma_bekleniyor",
-                                              "kademe": KADEMELER[0], "zaman": None, "sayilar": {}, "verilen": [], "geriGonderme": None}))
+                                              "kademe": KADEMELER[0], "zaman": None, "sayilar": {}, "payroll": 0, "verilen": [], "geriGonderme": None}))
         gunler = [Gun(s, k, t) for s, k, t in bag.execute(
             "SELECT DISTINCT c.sirket_id, s.kod, c.tarih FROM geri_gonderme g JOIN mutabakat_calismasi c ON c.id = g.calisma_id "
             "JOIN sirket s ON s.id = c.sirket_id WHERE c.sirket_id = ANY(%s)", (sirket_idleri,)).fetchall()]
@@ -102,7 +103,7 @@ def gelen_isler(bag: psycopg.Connection, kullanici: Kullanici, sirket_idleri: li
             geri = son_geri_gonderme(bag, gun)
             if geri is not None:
                 isler.append(_isaretle(bag, gun, {"tarih": gun.tarih.isoformat(), "sirket": gun.sirket_kodu, "tur": "geri_gonderildi",
-                                                  "kademe": geri["kademe"], "zaman": geri["gonderildi"], "sayilar": {}, "verilen": [],
+                                                  "kademe": geri["kademe"], "zaman": geri["gonderildi"], "sayilar": {}, "payroll": 0, "verilen": [],
                                                   "geriGonderme": geri}))
     return sorted(isler, key=lambda i: (str(i["tarih"]), str(i["zaman"]), str(i["sirket"])), reverse=True)
 

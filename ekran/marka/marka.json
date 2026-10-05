@@ -16,8 +16,9 @@
   "logo": "/marka/logo.png",
   "acilisVideo": "/marka/acilis.mp4",
   "renkler": {
-    "ana": "#0B2545",
-    "anaKoyu": "#071A33",
-    "vurgu": "#2F7FD8"
+    "ana": "#1F3C84",
+    "anaKoyu": "#172C61",
+    "vurgu": "#1F3C84",
+    "kurum": "#0074C0"
   }
 }

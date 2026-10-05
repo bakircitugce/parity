@@ -48,7 +48,7 @@ from ..kullanicilar import Kullanici
 from ..mutabakat.ay_api import ayi_coz
 from ..mutabakat.gun import Gun
 from ..mutabakat.kapanislar import Kapanis, kapanisi_bul
-from ..mutabakat.sorgular import genis_excel_yalniz_yonetici
+from ..mutabakat.sorgular import ay_raporu_yalniz_yonetici, genis_excel_yalniz_yonetici
 from ..oturum import gecerli_kullanici, istemci_adresi
 from ..pano_donem import donem_analizi, donemi_coz
 from ..sirketler import Sirket, gorunen_sirketler, gunu_coz, secili_sirket
@@ -200,9 +200,16 @@ def ay_raporu(ay: str, istek: Request, dil: str = "tr", sirket: Sirket = Depends
               kullanici: Kullanici = Depends(gecerli_kullanici), bag: psycopg.Connection = Depends(baglanti)) -> Response:
     """Ayın Excel raporu (T-90): Özet · Ay sonu · Günler · Açık hesaplar; sayılar ve metinler Aylık mutabakat sayfasının aynı
     gövdesinden ve ay sonu gününün sonuç satırlarından (ay_veri.py). Şirket bağımlılıkta çözülür (oturum → şirket), ay burada (→ ay);
-    her indirme denetim kaydına yazılır (dosya başı)."""
+    her indirme denetim kaydına yazılır (dosya başı). T-155: ayar ay_raporu_yalniz_yonetici açıkken yönetici olmayana 403; ret de
+    kanıttır, hatadan ÖNCE kaydedilir (günün geniş Excel'iyle aynı)."""
     yil, ay_no = ayi_coz(ay)
     dil = dil_sec(dil)
+    if kullanici.rol != "yonetici" and ay_raporu_yalniz_yonetici(bag):
+        denetim.yaz(bag, "rapor_indirme_reddedildi", kullanici_id=kullanici.id, kullanici_adi=kullanici.kullanici_adi,
+                    nesne=f"ay:{sirket.kod}:{yil:04d}-{ay_no:02d}", ayrinti={"bicim": "ay", "sirket": sirket.kod, "dil": dil},
+                    adres=istemci_adresi(istek))
+        bag.commit()
+        raise UygulamaHatasi(403, "ay_raporu_yalniz_yonetici", "Ay raporunu yalnız yönetici indirebilir")
     veri = ay_raporu_verisi(bag, sirket, yil, ay_no, dil)
     icerik = ay_excel_olustur(veri, dil, _logo(istek), _marka(istek))
     denetim.yaz(bag, "ay_raporu_indirildi", kullanici_id=kullanici.id, kullanici_adi=kullanici.kullanici_adi, nesne=f"ay:{sirket.kod}:{veri.ay_metni}",

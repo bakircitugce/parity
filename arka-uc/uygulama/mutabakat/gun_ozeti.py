@@ -40,6 +40,7 @@ from typing import Any
 from ..aciklama import dil_sec
 from ..aciklama_ozet import islenmemis, kisa_tarih, kisalt, tarih, tutar, yaz
 from ..aciklama_tekrar_fark import ozet_eki
+from .sorgular import payroll_mu
 
 LISTE_SINIRI = 5  # özette en çok bu kadar hesap adı; kalanı "+N daha"
 SAYI_SIRASI = ("fark", "ekstre_yok", "beklenmez", "raporda_yok", "yanlis_gun", "mukerrer_belge", "okunamadi", "bakiye_bos",
@@ -55,7 +56,7 @@ def sayilar(satirlar: Sequence[Satir]) -> dict[str, int]:
     say: Counter[str] = Counter()
     for s in satirlar:
         kod = str(s.get("sonuc"))
-        if kod == "ekstre_yok" and s.get("istisna"):
+        if payroll_mu(kod, s.get("istisna")):  # T-147: kural tek yerde (sorgular.payroll_mu)
             kod = "beklenmez"
         say[kod if kod == "ok" or kod in SAYI_SIRASI else "bilinmeyen"] += 1
     notlu = sum(1 for s in satirlar if s.get("sonuc") == "ok" and s.get("not"))

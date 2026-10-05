@@ -14,7 +14,8 @@ Aylık mutabakat (T-87) — GET /api/aylar/{ay}?dil=tr|en : ayın bütün takvim
   `haftaSonu` ve `tatil` takvim gerçeği (31.10.2026: isGunu true, haftaSonu true, aySonu true); `aySonu` = gün ay sonu günü mü.
   Kapatan, satırı kurarken okunan onay durumundan (liste_api.gun_ozeti_ve_onayi): onay_durumu gün başına bir kez sorgulanır
   (T-87 denetimi: kapalı gün 9 → 7 sorgu; tamamen kapanmış 22 iş günlük ay yaklaşık 44 sorgu az).
-  `ok` / `incelenecek` motorun HAM sayısıdır (sayilar['ok']), "denk" değil: gün ekranı ve Son günler de aynısını gösterir.
+  `ok` motorun HAM sayısıdır (sayilar['ok']), "denk" değil; `incelenecek` = hesap − OK − `payroll` (T-147: ekstresi gelmeyen payroll
+  hesabı bakılacak değildir): gün ekranı, Son günler ve Bana gelenler de aynısını gösterir.
 - aySonu: ay_karti.ay_sonu_karti (ay sonu günü takvim.ay_sonu_gunu = takvimin son günü; tatil listesi onu kaydırmaz — T-105).
 - ozet: {isGunu, kapanan, suren, baslamadi}; isGunu = mutabakat günü sayısı (hafta sonuna düşen ay sonu günü dahil); suren =
   başlamış ama kapanmamış (tbase_bekleniyor, hazir, teyit_bekleniyor, onay_bekliyor); her zaman isGunu = kapanan + suren + baslamadi.
@@ -48,6 +49,7 @@ from .gun import Gun
 from .gun_rengi import BOS_ALANLAR, takvim_alanlari  # T-127: takvim hücresinin rengi (yalnız TOPLU_YUKLEME açıkken)
 from .liste_api import gun_ozeti_ve_onayi
 from .onaylar import KADEMELER  # zincirin ilk adımı (tek ve üç kademede hazırlayan): teyidi o bekler
+from .sorgular import ay_raporu_yalniz_yonetici  # T-155: Aylık sayfası indirme düğmesini bununla gizler
 
 yonlendirici = APIRouter()
 _AY = re.compile(r"([0-9]{4})-([0-9]{2})")
@@ -104,13 +106,14 @@ def _gun_ogesi(bag: psycopg.Connection, sirket: Sirket, tarih: date, tatiller: I
                               "haftaSonu": takvim.hafta_sonu_mu(tarih), "tatil": tatil_adlari.get(tarih), "aySonu": takvim.ay_sonu_mu(tarih)}
     if not acilabilir:
         return {**oge, "dosyaSayisi": 0, "tbaseVar": False, "oklar": [], "calisma": None, "kapali": False, "siradaki": None,
-                "durum": None, "hesap": 0, "ok": 0, "incelenecek": 0, "kapatan": None, **(BOS_ALANLAR if toplu else {})}
+                "durum": None, "hesap": 0, "ok": 0, "payroll": 0, "incelenecek": 0, "kapatan": None, **(BOS_ALANLAR if toplu else {})}
     gun = Gun(sirket.id, sirket.kod, tarih)
     ozet, onay = gun_ozeti_ve_onayi(bag, gun)
     calisma = ozet["calisma"]
     sayilar: Mapping[str, int] = calisma["sayilar"] if calisma else {}  # type: ignore[index]
     hesap, ok = sum(sayilar.values()), int(sayilar.get("ok", 0))
-    return {**oge, **ozet, "durum": gun_durumu_kodu(ozet), "hesap": hesap, "ok": ok, "incelenecek": hesap - ok,
+    payroll = int(calisma["payroll"]) if calisma else 0  # type: ignore[index]
+    return {**oge, **ozet, "durum": gun_durumu_kodu(ozet), "hesap": hesap, "ok": ok, "payroll": payroll, "incelenecek": hesap - ok - payroll,
             "kapatan": kapatan(onay) if ozet["kapali"] and calisma else None, **(takvim_alanlari(bag, gun, ozet) if toplu else {})}
 
 
@@ -134,4 +137,9 @@ def ay_govdesi(bag: psycopg.Connection, sirket: Sirket, yil: int, ay: int, dil: 
 def ay_sayfasi(ay: str, istek: Request, dil: str = "tr", sirket: Sirket = Depends(secili_sirket),
                bag: psycopg.Connection = Depends(baglanti)) -> dict[str, object]:
     yil, ay_no = ayi_coz(ay)
-    return ay_govdesi(bag, sirket, yil, ay_no, dil_sec(dil), toplu=istek.app.state.ayarlar.toplu_yukleme)
+    govde = ay_govdesi(bag, sirket, yil, ay_no, dil_sec(dil), toplu=istek.app.state.ayarlar.toplu_yukleme)
+    # T-155: ay raporu yalnız yöneticiye kısıldıysa ekran yönetici olmayana indirme düğmesini göstermez; kapalıyken alan yok (gövde
+    # bugünküyle birebir — sözleşme dosyası ornek_ay_2026-09.json). Rapor verisi ay_govdesi'nden: alan rapora girmez.
+    if ay_raporu_yalniz_yonetici(bag):
+        govde["ayRaporuYalnizYonetici"] = True
+    return govde

@@ -14,6 +14,9 @@ altta tek hücreli dipnotlar.
   hangi güne ait olduğu tahmin edilmez. (Ertesi sabah 08:00'den önceki hareketler belgede kalır; SAP o günü kapatmış olduğundan
   fark çıkar ve nedeniyle görünür — gerçek örnek gelince bakılır.)
 - Hareketler tablo sırasıyla: "İşlem Tutarı*" işaretli (− çıkış), "Bakiye" işlem sonrası bakiye, "Tarih/Saat" 05/08/2026-14:30:08.
+  🔴 T-151 (28.02.2026, 3 aylık Excel): banka tabloyu YENİDEN ESKİYE de yazar. İlk hareketin anı (tarih + saat) sonuncudan yeniyse
+  tablo ters çevrilir (en eski önde); zincir yine her satırda tutmalı — tutmazsa OKUNAMADI. Anlar eşitse sıra olduğu gibi kalır.
+- Çok sayfalı Excel'de her sayfa bir hesaptır (T-151; `cok_sayfali`, ekstre.okuma_sonucu): her sayfa ayrı okunur.
   Belgede açılış bakiyesi yazmaz: açılış = ilk hareketin bakiyesi − tutarı (bankanın kendi bakiye sütunundan); hareketsiz belgede
   açılış = kapanış (dönemde hareket olmadığını belgenin kendisi söyler; önceki günle süreklilik denetimi bağımsız kanıt olarak
   kalır). Bakiye zinciri her satırda tutmalı (önceki bakiye + tutar = bakiye); tutmazsa OKUNAMADI (satır söylenir) — sırası bozuk
@@ -27,6 +30,7 @@ altta tek hücreli dipnotlar.
 from __future__ import annotations
 
 import re
+from dataclasses import replace
 from datetime import date, datetime, timedelta
 from decimal import Decimal
 
@@ -46,6 +50,7 @@ _KOLONLAR = {etiket_yazimi(ad): alan for ad, alan in {
 _ZORUNLU_KOLONLAR = {"islem_tarihi", "tutar", "bakiye"}
 _DONEM = re.compile(r"(\d{2}\.\d{2}\.\d{4})\s+(\d{2}):(\d{2})\s*-\s*(\d{2}\.\d{2}\.\d{4})\s+(\d{2}):(\d{2})")
 _TARIH_SAAT = re.compile(r"^(\d{2})/(\d{2})/(\d{4})(?:-\d{2}:\d{2}:\d{2})?$")
+_AN = re.compile(r"^(\d{2})/(\d{2})/(\d{4})-(\d{2}):(\d{2}):(\d{2})$")
 _BAKIYE = re.compile(r"^(?P<tutar>.+?)\s*(?P<pb>[A-Za-z]{2,3})$")
 
 
@@ -123,6 +128,19 @@ def _tarih(hucre: object) -> date | None:
     raise OkumaHatasi("tarih", f"tarih okunamadı: '{yazi[:30]}' (beklenen 05/08/2026-14:30:08)")
 
 
+def _an(hucre: object, tarih: date | None) -> datetime | None:
+    """Hareketin anı — yalnız tablonun sırasını anlamak için: "05/08/2026-14:30:08" saatiyle, saatsiz tarih gün başı."""
+    if isinstance(hucre, datetime):
+        return hucre
+    e = _AN.fullmatch(metin(hucre))
+    if e:
+        try:
+            return datetime(int(e.group(3)), int(e.group(2)), int(e.group(1)), int(e.group(4)), int(e.group(5)), int(e.group(6)))
+        except ValueError:
+            return None
+    return datetime(tarih.year, tarih.month, tarih.day) if tarih else None
+
+
 def _yazim(degerler: list[object]) -> str:
     bicim = tutar_bicimi_sec(degerler)
     if bicim == "en":
@@ -149,6 +167,7 @@ def _hareket_satirlari(satirlar: list[list[object]], baslik: int) -> list[tuple[
 
 def _hareketler(hareket_satirlari: list[tuple[int, list[object]]], kolonlar: dict[str, int], bicim: str) -> list[Hareket]:
     hareketler: list[Hareket] = []
+    anlar: list[datetime | None] = []
     for sira, (i, satir) in enumerate(hareket_satirlari, start=1):
         hucre = lambda alan: satir[kolonlar[alan]] if alan in kolonlar and kolonlar[alan] < len(satir) else None  # noqa: E731
         try:
@@ -163,6 +182,10 @@ def _hareketler(hareket_satirlari: list[tuple[int, list[object]]], kolonlar: dic
         except OkumaHatasi as hata:
             raise OkumaHatasi(hata.kod, f"{i + 1}. satırdaki hareket okunamadı: {hata}") from None
         hareketler.append(hareket)
+        anlar.append(_an(hucre("islem_tarihi"), hareket.islem_tarihi))
+    if len(hareketler) > 1 and anlar[0] is not None and anlar[-1] is not None and anlar[0] > anlar[-1]:
+        # T-151: tablo yeniden eskiye — en eski önde olacak biçimde çevrilir; sıra numarası yeni sıradır, kaynak satırı belgedeki
+        hareketler = [replace(h, sira=k) for k, h in enumerate(reversed(hareketler), start=1)]
     bakiye_zincirini_denetle(hareketler)  # ekstre.py; Garanti gövde okuyucusuyla ortak
     return hareketler
 
@@ -170,11 +193,15 @@ def _hareketler(hareket_satirlari: list[tuple[int, list[object]]], kolonlar: dic
 class IsBankasiHesapOzeti:
     ad = AD
     surum = SURUM
+    cok_sayfali = True  # T-151: çok sayfalı Excel'de her sayfa bir hesap (ekstre.okuma_sonucu)
 
     def uygun_mu(self, satirlar: list[list[object]]) -> bool:
-        ust = satirlar[:60]
-        baslik = any(etiket_yazimi(metin(h)) == _BASLIK for s in ust for _, h in _dolu(s))
-        return baslik and {"iban", "kapanis"} <= set(_etiketler(ust))
+        return self.sayfa_benziyor_mu(satirlar) and {"iban", "kapanis"} <= set(_etiketler(satirlar[:60]))
+
+    def sayfa_benziyor_mu(self, satirlar: list[list[object]]) -> bool:
+        """Sayfanın üstünde "HESAP ÖZETİ" başlığı var mı. Çok sayfalı kitapta (T-151) böyle sayfa etiketleri eksik olsa da okunmaya
+        çalışılır: okunamazsa o hesap "okunamayan hesap" olur, sessizce atlanmaz (ekstre._sayfa_sayfa_oku)."""
+        return any(etiket_yazimi(metin(h)) == _BASLIK for s in satirlar[:60] for _, h in _dolu(s))
 
     def oku(self, satirlar: list[list[object]]) -> list[Ekstre]:
         tekrarlar = _etiketler(satirlar)

@@ -45,6 +45,10 @@ class Ayarlar:
     # (AGENTS kural 8): kapalıyken uçlar yok (404), gün gövdesi bugünküyle birebir, ekranda düğme yok. Değer istek boyunca
     # eksik_ekstre_ayari.py'den okunur.
     eksik_ekstre_taslagi: bool = False
+    # T-154 fotoğraf zorunluluğu (ürün sahibi 04.10 gece, C7): açıkken yönetici dışındaki herkes ilk girişte profil fotoğrafını yükler,
+    # yüklemeden Parity açılmaz (ekranın kapısı; sunucu oturum gövdesinde "fotografZorunlu" ile bildirir — oturum.py). Yeni özellik
+    # KAPALI başlar (AGENTS kural 8): kapalıyken oturum gövdesi bugünküyle birebir. Tuğçe'nin kurulumunda tohumla açık.
+    fotograf_zorunlu: bool = False
     # T-132 rakamın yeri: sonuçtaki rakama tıklayınca kaynağı (PDF sayfası işaretli; MT940 / metin / Excel satırları). Yeni özellik
     # KAPALI başlar (AGENTS kural 8): kapalıyken adresler yok (404), sonuç gövdeleri bugünküyle birebir aynı (rakam_yeri/govde.py).
     kaynak_gosterimi: bool = False
@@ -66,6 +70,11 @@ class Ayarlar:
     posta_pencere_baslangic: time = time(0, 0)  # pencere günün kendisinde bu saatte başlar ...
     posta_pencere_bitis: time = time(12, 0)  # ... ve sonraki (bitis_gunu'ncu) mutabakat gününün bu saatinde biter (yerel saat)
     posta_pencere_bitis_gunu: int = 1  # 0 = aynı gün; 1 = ertesi mutabakat günü (hafta sonu ve tatil atlanır, ay sonu günü sayılır)
+    # T-162 (ürün sahibi 05.10.2026): gün klasörünün yolu ekranda Windows'un klasör seçme penceresiyle de seçilebilsin (sabah/klasor_secici.py).
+    # Pencereyi sunucu açar: yalnız sunucu kişinin kendi bilgisayarındayken anlamlı — masaüstü paketinde tohum açar (kurulum.json
+    # klasor_secici → baslat.pyw OZELLIK_ORTAMI).
+    # Varsayılan KAPALI (kutuda Linux kabının ekranı yok): kapalıyken uç 404, oturum gövdesinde işaret yok, ekranda düğme yok.
+    klasor_secici: bool = False
 
 
 POSTA_KAYNAKLARI = ("outlook", "klasor")
@@ -117,6 +126,7 @@ def _sabah_ayarlari(kaynak: Mapping[str, str]) -> dict[str, object]:
         "outlook_posta_kutusu": kaynak.get("OUTLOOK_POSTA_KUTUSU", "").strip(), "outlook_klasoru": kaynak.get("OUTLOOK_KLASORU", "").strip(),
         "posta_klasoru": kaynak.get("POSTA_KLASORU", "").strip(), "gun_klasoru_koku": kaynak.get("GUN_KLASORU_KOKU", "").strip(),
         "posta_pencere_baslangic": baslangic, "posta_pencere_bitis": bitis, "posta_pencere_bitis_gunu": bitis_gunu,
+        "klasor_secici": _evet_hayir(kaynak, "KLASOR_SECICI", False),
     }
     if acik and not degerler["gun_klasoru_koku"]:
         raise AyarEksik("SABAH_TEK_TUS açıkken GUN_KLASORU_KOKU tanımlı olmalı (gün klasörlerinin kökü)")
@@ -147,6 +157,7 @@ def ayarlari_oku(ortam: Mapping[str, str] | None = None) -> Ayarlar:
         standart_arsiv_baglantisi=kaynak.get("STANDART_ARSIV_BAGLANTISI", "").strip(),
         toplu_yukleme=_evet_hayir(kaynak, "TOPLU_YUKLEME", False),
         eksik_ekstre_taslagi=_evet_hayir(kaynak, "EKSIK_EKSTRE_TASLAGI", False),
+        fotograf_zorunlu=_evet_hayir(kaynak, "FOTOGRAF_ZORUNLU", False),
         kaynak_gosterimi=_evet_hayir(kaynak, "KAYNAK_GOSTERIMI", False),
         tekrar_eden_fark=_evet_hayir(kaynak, "TEKRAR_EDEN_FARK", False),
         **_sabah_ayarlari(kaynak),  # type: ignore[arg-type]

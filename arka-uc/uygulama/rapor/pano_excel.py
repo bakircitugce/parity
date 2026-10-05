@@ -28,7 +28,7 @@ from openpyxl import Workbook
 
 from ..sirketler import Sirket
 from .cubuk import duz_cubuklar
-from .etiketler import METIN, PANO, SONUC, dil_sec
+from .etiketler import METIN, PANO, PAYROLL, SONUC, dil_sec
 from .excel import _metin_hucrelerini_sabitle, sabit_zip
 from .ozet_ortak import bosluk
 from .pano_grafik import gun_yukseklikleri, gunler_grafigi, gunler_kagidi, kagit_plani
@@ -119,9 +119,11 @@ def _hesaplar_sayfasi(ws, d: Donem, dil: str, stil: RaporStili) -> None:  # type
                         m["neden"]], stil)
     hesaplar: list[dict[str, object]] = d["hesaplar"]  # type: ignore[assignment]
     for satir, h in enumerate(hesaplar, start=2):
-        kod = str(h["sonSonuc"]) if h["sonSonuc"] else ""
+        # T-147: payroll hesabı PAYROLL; rozeti gri (DURUM_RENKLERI'nde yok → bilinmeyenin grisi, ekrandaki gri rozet gibi)
+        kod = "payroll" if h.get("sonPayroll") else (str(h["sonSonuc"]) if h["sonSonuc"] else "")
+        etiket = PAYROLL[dil] if kod == "payroll" else SONUC[dil].get(kod, "")
         _satir(ws, satir, [h["hesap"], h["iban"], h["banka"], h["paraBirimi"], h["gun"], h["ok"], yuzde(h["okOrani"]),
-                           SONUC[dil].get(kod, "") if kod else "", h["acikYas"] or None, h["sonSebep"]], _HESAP_TURLERI, stil,
+                           etiket, h["acikYas"] or None, h["sonSebep"]], _HESAP_TURLERI, stil,
                satir_tonu(kod) if kod else None)
         if kod:
             rozet(ws.cell(row=satir, column=8), kod)

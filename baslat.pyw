@@ -66,6 +66,7 @@ if str(UYGULAMA) not in sys.path:  # yanındaki modüller (T-73): pakette <kök>
     sys.path.insert(0, str(UYGULAMA))
 import geri_donus  # noqa: E402
 import geri_donus_penceresi  # noqa: E402
+import veri_korumasi  # noqa: E402  # T-165 veri klasörünün izinleri
 import yedek_listesi  # noqa: E402
 
 gunluk = logging.getLogger("parity.baslatici")
@@ -220,10 +221,24 @@ def kapi_bos(kapi: int) -> bool:
 
 
 def kapi_sec(onceki: int | None, aralik: range) -> int:
+    """Önce geçen seferki kapı, sonra aralıktakiler; hiçbiri boş değilse işletim sisteminin verdiği boş bir kapı (T-167). Seçilen
+    kapı ayara yazılır, sonraki açılışta önce o denenir.
+    🔴 05.10.2026: Windows (Hyper-V, WSL, Docker) dinamik kapı bölgesinde 100'lük bloklar ayırabilir (netsh interface ipv4 show
+    excludedportrange protocol=tcp). Bu bilgisayarda denemelerin aralığının (56432–56531) tamamı ayrılmış çıktı ve 8 deneme 'boş
+    bağlantı noktası bulunamadı' ile durdu; Parity'nin kendi aralığı da bir yeniden başlatmadan sonra ayrılabilir — o zaman Parity
+    hiç açılmazdı. İşletim sisteminin verdiği kapı ayrılmış bölgeden gelmez."""
     for kapi in ([onceki] if onceki else []) + list(aralik):
         if kapi_bos(kapi):
             return kapi
-    raise BaslatmaHatasi("boş bağlantı noktası bulunamadı")
+    with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as s:
+        try:
+            s.bind(("127.0.0.1", 0))
+        except OSError:
+            raise BaslatmaHatasi("boş bağlantı noktası bulunamadı") from None
+        kapi = s.getsockname()[1]
+    gunluk.warning("bağlantı noktası aralığı (%s–%s) dolu ya da Windows'un ayırdığı bölgede; işletim sisteminin verdiği boş kapı: %s",
+                   aralik.start, aralik.stop - 1, kapi)
+    return kapi
 
 
 # ---------------------------------------------------------------- veritabanı
@@ -344,12 +359,15 @@ _SABAH_ORTAMI = (("posta_kaynagi", "POSTA_KAYNAGI"), ("outlook_posta_kutusu", "O
 
 # Kurulumda açılan özellikler: tohum → kurulum.json → sunucunun ortamı. Uygulamada hepsi varsayılan KAPALI (AGENTS kural 8); tohumda
 # açık olan bu kurulumda açılır. Ürün sahibi 04.10.2026: Tuğçe'nin kurulumunda toplu yükleme, rakamın yeri, tekrar eden fark ve eksik
-# ekstre e-postası açık gelsin. Ortam adları uygulamanın okuduğu adlardır (arka-uc/uygulama/ayarlar.py).
+# ekstre e-postası açık gelsin; 04.10 gece: fotoğraf zorunluluğu da (T-154). Ortam adları uygulamanın okuduğu adlardır
+# (arka-uc/uygulama/ayarlar.py).
 OZELLIK_ORTAMI = (("islem_mutabakati", "ISLEM_MUTABAKATI"),  # T-42 vadeli / kredi / döviz
                   ("toplu_yukleme", "TOPLU_YUKLEME"),  # T-127 klasörden toplu yükleme + renkli takvim
                   ("kaynak_gosterimi", "KAYNAK_GOSTERIMI"),  # T-132 rakamın yeri
                   ("tekrar_eden_fark", "TEKRAR_EDEN_FARK"),  # T-133 tekrar eden fark
-                  ("eksik_ekstre_taslagi", "EKSIK_EKSTRE_TASLAGI"))  # T-134 eksik ekstre e-posta taslağı
+                  ("eksik_ekstre_taslagi", "EKSIK_EKSTRE_TASLAGI"),  # T-134 eksik ekstre e-posta taslağı
+                  ("fotograf_zorunlu", "FOTOGRAF_ZORUNLU"),  # T-154 ilk girişte fotoğraf (yönetici hariç)
+                  ("klasor_secici", "KLASOR_SECICI"))  # T-162 gün klasörünün yeri için "Klasör seç…" (Windows penceresi)
 
 
 def ozellik_ortami(paket: dict) -> dict[str, str]:
@@ -418,6 +436,13 @@ class Sunucu:
             return
         # Sunucu durum tutmaz; yarım kalan bir işlem veritabanında geri alınır (her yazma tek işlemde). Konsolsuz süreçte Ctrl+Break
         # ulaşmadığı için (30.09 denemesi: 15 sn bekledi) doğrudan kapatılır.
+        # T-162: önce süreç AĞACI: sunucunun açtığı klasör seçme penceresi (ayrı python süreci) açık kalırsa Parity kapandıktan sonra da
+        # yaşardı; kurulum ve kaldırma onu "Parity açık" sayıp dururdu. Sunucu da bununla kapanır; aşağıdaki yol yine yerinde (yedek).
+        try:
+            subprocess.run(["taskkill", "/PID", str(self.surec.pid), "/T", "/F"], stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+                           stderr=subprocess.DEVNULL, creationflags=PENCERESIZ, timeout=15)
+        except (OSError, subprocess.TimeoutExpired) as hata:
+            gunluk.warning("sunucunun alt süreçleri kapatılamadı (%s)", type(hata).__name__)
         self.surec.terminate()
         try:
             self.surec.wait(timeout=10)
@@ -1001,6 +1026,7 @@ def main() -> int:
         if kapi:
             webbrowser.open(f"http://127.0.0.1:{kapi}/")
         return 0
+    veri_korumasi.verileri_koru(VERI, KOK, tasinan)  # T-165: tek kopya açıkken, her kipte; kurulum programını hiç çalıştırmayan kurulumda da
     if "--sessiz" in sys.argv:
         return sessiz(kilit)
     pencere(kilit)

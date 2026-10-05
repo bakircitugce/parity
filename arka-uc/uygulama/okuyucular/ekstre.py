@@ -205,7 +205,7 @@ def okuyucular() -> tuple[EkstreOkuyucu, ...]:
 def okuma_sonucu(icerik: bytes, bicim: str) -> OkumaSonucu:
     """Dosyadaki ekstreler ve (çok hesaplı belgede) okunamayan hesaplar (T-122). Hiçbir okuyucu tanımazsa ya da hiçbir hesap
     okunamazsa OkumaHatasi (belge OKUNAMADI). Günün okuması bu yoldan geçer (mutabakat/hazirlik.dosyayi_oku)."""
-    from .tablo import satirlari_oku
+    from .tablo import satirlari_oku, sayfalari_oku
 
     if bicim == "mt940":  # düz metin SWIFT biçimi: tablo değil, kendi okuyucusu (T-22)
         from .mt940 import oku as mt940_oku
@@ -220,8 +220,31 @@ def okuma_sonucu(icerik: bytes, bicim: str) -> OkumaSonucu:
     satirlar = satirlari_oku(icerik, bicim)
     for okuyucu in okuyucular():
         if okuyucu.uygun_mu(satirlar):
+            if getattr(okuyucu, "cok_sayfali", False) and bicim == "xlsx":
+                return _sayfa_sayfa_oku(okuyucu, [satirlar, *sayfalari_oku(icerik, bicim)[1:]])
             return sonuclastir(okuyucu.ad, okuyucu.oku(satirlar))
     raise OkumaHatasi("okuyucu_yok", "belge düzeni tanınmadı (bilinen bir banka ekstresi değil)")
+
+
+def _sayfa_sayfa_oku(okuyucu: EkstreOkuyucu, sayfalar: list[list[list[object]]]) -> OkumaSonucu:
+    """T-151 — her sayfası bir hesap olan Excel (İş Bankası "HESAP ÖZETİ", 28.02.2026: iki sayfa, iki hesap): okuyucunun tanıdığı
+    her sayfa okunur; okuyucunun kendi sayfası gibi görünmeyen sayfa (not, özet; `sayfa_benziyor_mu`, yoksa `uygun_mu`) atlanır.
+    Kendi sayfası gibi görünüp okunamayan sayfa öteki sayfaları düşürmez: o hesap "#sayfa" adıyla okunamayan hesaplara yazılır
+    (T-122 kısmi sonuç; dosya uyarısıyla insana düşer) — sessizce atlanmaz. Hiçbir sayfa okunamazsa belge OKUNAMADI."""
+    ekstreler: list[Ekstre] = []
+    kismi: list[KismiHata] = []
+    benziyor_mu = getattr(okuyucu, "sayfa_benziyor_mu", okuyucu.uygun_mu)
+    for sira, sayfa in enumerate(sayfalar, start=1):
+        if sira > 1 and not benziyor_mu(sayfa):
+            continue
+        try:
+            sonuc = sonuclastir(okuyucu.ad, okuyucu.oku(sayfa))
+        except OkumaHatasi as hata:
+            kismi.append(KismiHata(f"#{sira}", hata.satir, hata.kod, f"{sira}. sayfa: {hata}"))
+            continue
+        ekstreler += sonuc.ekstreler
+        kismi += sonuc.kismi
+    return sonuclastir(okuyucu.ad, OkumaSonucu(tuple(ekstreler), tuple(kismi)))
 
 
 def oku(icerik: bytes, bicim: str) -> list[Ekstre]:
