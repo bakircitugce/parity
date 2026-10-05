@@ -9,6 +9,11 @@ Düzen (satırlar): banka/şube başlığı ve belge zamanı; "… SICIL NO : �
 açıklama" + açıklamanın devam satırları (tarihle başlamaz, sağa yaslı); boş satırlar; "T E Ş E K K Ü R E D E R İ Z"; dipnotlar.
 - IBAN açık ve sağlamalı. Kapanış "MEVCUT BAKİYE" (işaretli Türkçe yazım). Açılış "DEVREDEN BAKİYE" satırı; zincir açılıştan
   denetlenir; son bakiye MEVCUT BAKİYE'ye eşit olmalı (değilse OKUNAMADI). Dönem ortak kural (ekstre.donem_gunu): 07/08 - 08/08 → 07.08.
+  MEVCUT BAKİYE belgenin DÜZENLENDİĞİ anın bakiyesidir (ilk satırın sonundaki "08/08/2026 - 05:46:25"): belge dönem bittikten sonra
+  (bitiş gününün 04:59'undan sonra; tek günlük dönemde gün sonundan sonra) düzenlendiyse ve ikisi ayrışıyorsa kapanış tablonun son
+  bakiyesidir (ekstre.donem_sonrasi_kapanis; 🔴 gerçek 04.03.2026 Excel özeti) — hareketsiz belgede belgenin yazdığı DEVREDEN BAKİYE
+  (metin özeti açılışı ayrıca yazar; Excel ve PDF yazmaz, orada hareketsiz belgenin kapanışı Mevcut Bakiye kalır, hata olursa önceki
+  günle süreklilik yakalar); dönem içinde düzenlenmişse ayrışma yine OKUNAMADI.
 - 🔴 Belge PARA BİRİMİ YAZMIYOR (e-postanın konusu "… TL Özeti" der, ek söylemez). Belgede bir para birimi sözcüğü bulunursa okunur;
   yoksa `para_birimi` boş bırakılır ve hesaba bağlanırken listedeki hesabın para birimi alınır (eslesme.esle); listede yoksa
   belge bağlanmaz, insana düşer. Tahmin yok: "TL olsa gerek" denmez.
@@ -19,10 +24,10 @@ açıklama" + açıklamanın devam satırları (tarihle başlamaz, sağa yaslı)
 from __future__ import annotations
 
 import re
-from datetime import date
+from datetime import date, datetime, time
 
 from .. import iban, para
-from .ekstre import Ekstre, Hareket, Kaynak, bakiye_zincirini_denetle, donem_cozumu
+from .ekstre import Ekstre, Hareket, Kaynak, bakiye_zincirini_denetle, donem_cozumu, donem_sonrasi_kapanis
 from .pdf_metin import duz_yazi
 from .tablo import OkumaHatasi, bos_mu, metin
 
@@ -36,6 +41,7 @@ _DEVIR = re.compile(rf"^\s*({_TUTAR})\s+DEVREDEN BAK[İI]YE\s*$")
 _HAREKET = re.compile(rf"^\s*(\d{{2}}/\d{{2}}/\d{{2}})\s+(\d{{2}}/\d{{2}}/\d{{2}})\s+(\S+)\s+(\S+)\s+(\S+)\s+({_TUTAR})\s+({_TUTAR})\s*(.*)$")
 _TARIH_KISA = re.compile(r"^(\d{2})/(\d{2})/(\d{2})$")
 _DEVAM = re.compile(r"^\s{20,}(\S.*)$")
+_BELGE_ANI = re.compile(r"(\d{2})/(\d{2})/(\d{4})\s*-\s*(\d{2}):(\d{2}):(\d{2})\s*$")
 _SON = ("t e s e k k u r", "(*) cekilen tutar", "bu hesap ozeti", "turkiye is bankasi as |", "islem saatleri")
 
 
@@ -49,6 +55,18 @@ def _tutar(yazi: str) -> object:
         return para.tutar_coz(yazi.lstrip("+"), "tr")
     except para.TutarHatasi as hata:
         raise OkumaHatasi("tutar", f"tutar okunamadı ({hata.kod}): '{yazi[:20]}'") from None
+
+
+def _belge_ani(metinler: list[str]) -> datetime | None:
+    """Belgenin düzenlendiği an: ilk satırların sonundaki "08/08/2026 - 05:46:25"; yoksa ya da okunamazsa None (kural uygulanmaz)."""
+    for m in metinler[:3]:
+        e = _BELGE_ANI.search(m)
+        if e:
+            try:
+                return datetime(int(e.group(3)), int(e.group(2)), int(e.group(1)), int(e.group(4)), int(e.group(5)), int(e.group(6)))
+            except ValueError:
+                return None
+    return None
 
 
 def _kisa_tarih(yazi: str) -> date:
@@ -96,10 +114,17 @@ class IsBankasiMetin:
                 para_birimi = ""
         acilis, acilis_kaynak, hareketler = self._tablo(metinler)
         bakiye_zincirini_denetle(hareketler, acilis)  # type: ignore[arg-type]
+        kapanis_kaynak = Kaynak(kapanis_yeri[0] + 1, 1)
+        donem_bitisi = datetime.combine(son, time(23, 59, 59) if son == bas else time(4, 59, 59))  # bankanın metin günü 05:00–04:59
+        son_hareket = donem_sonrasi_kapanis(kapanis, hareketler, _belge_ani(metinler), donem_bitisi)  # type: ignore[arg-type]
+        if son_hareket is not None:  # belge dönemden sonra düzenlenmiş, MEVCUT BAKİYE sonraki hareketleri de içeriyor
+            kapanis, kapanis_kaynak = son_hareket.bakiye, Kaynak(son_hareket.kaynak.satir, 1)
+        elif not hareketler and kapanis != acilis and (ani := _belge_ani(metinler)) is not None and ani > donem_bitisi:
+            kapanis, kapanis_kaynak = acilis, acilis_kaynak  # hareketsiz dönem: kapanış belgenin yazdığı açılış (DEVREDEN BAKİYE)
         son_bakiye = hareketler[-1].bakiye if hareketler else acilis
         if son_bakiye != kapanis:
             raise OkumaHatasi("deger", f"'MEVCUT BAKİYE {para.duz_yaz(kapanis)}' ile tablonun son bakiyesi {para.duz_yaz(son_bakiye)} çelişiyor")  # type: ignore[arg-type]
-        kaynaklar = {"iban": Kaynak(iban_yeri[0] + 1, 1), "tarih": Kaynak(baslik[0] + 1, 1), "kapanis": Kaynak(kapanis_yeri[0] + 1, 1), "acilis": acilis_kaynak}
+        kaynaklar = {"iban": Kaynak(iban_yeri[0] + 1, 1), "tarih": Kaynak(baslik[0] + 1, 1), "kapanis": kapanis_kaynak, "acilis": acilis_kaynak}
         if para_birimi:
             kaynaklar["para_birimi"] = Kaynak(kapanis_yeri[0] + 1, 1)
         return [Ekstre(

@@ -19,8 +19,10 @@ Satırlar (pypdf düz metin): vergi dairesi, "HESAP ÖZETİ", "Müşteri-Hesap B
   ve sonu yazıları alınmaz). Kalıba uymayan hareket satırı OKUNAMADI (satırı söylenir).
   Banka tabloyu YENİDEN ESKİYE yazar: ilk hareketin anı sonuncudan yeniyse tablo çevrilir (İş Bankası Excel'iyle aynı kural, T-151);
   bakiye zinciri her satırda tutmalı (ekstre.bakiye_zincirini_denetle) — tutmazsa OKUNAMADI. Açılış = en eski hareketin bakiyesi −
-  tutarı. Kapanış yine "Mevcut Bakiye": en yeni hareketin bakiyesiyle aynı olmalı (doğrulamada "açılış + hareketler = kapanış");
-  dönemden sonra hareket olmuşsa ikisi ayrışır ve belge insana düşer.
+  tutarı. Kapanış yine "Mevcut Bakiye": en yeni hareketin bakiyesiyle aynı olmalı (doğrulamada "açılış + hareketler = kapanış").
+  Mevcut Bakiye belgenin DÜZENLENDİĞİ anın bakiyesidir ("Belge Düzenleme Tarihi"): belge dönem bittikten sonra düzenlendiyse ve ikisi
+  ayrışıyorsa dönemin kapanışı en yeni hareketin bakiyesidir (ekstre.donem_sonrasi_kapanis; 🔴 gerçek 04.03.2026 Excel özeti). Dönem
+  içinde düzenlenmiş belgede ayrışma açıklanamaz: belge insana düşer.
 - Tanıma (T-153): başlık ve "Mevcut Bakiye" ilk 60 satırda, banka adı belgenin HERHANGİ bir yerinde — çok sayfalı belgede banka
   adı yalnız son sayfanın altındadır. 🔴 31.01.2026: iki hareketli belge "tanınmadı" kalıyordu (banka adı 370. satırdaydı).
 - Kaynak: satır = sayfadaki satır, sütun = sayfa. Banka ipucu ISBANKASI.
@@ -34,7 +36,7 @@ from datetime import date, datetime
 from decimal import Decimal
 
 from .. import iban, para
-from .ekstre import Ekstre, Hareket, Kaynak, bakiye_zincirini_denetle, donem_cozumu
+from .ekstre import Ekstre, Hareket, Kaynak, bakiye_zincirini_denetle, donem_cozumu, donem_sonrasi_kapanis
 from .pdf_metin import Satir, duz_yazi
 from .tablo import OkumaHatasi
 
@@ -43,7 +45,8 @@ BANKA, BANKA_KODU = "Türkiye İş Bankası", "ISBANKASI"
 _BASLIK = "hesap ozeti"
 _IBAN = re.compile(r"\bIBAN\s*:\s*([A-Z]{2}\d{2}[\d ]*\d)")
 _BAKIYE = re.compile(r"^mevcut bakiye\s*:\s*(\S+)\s+([a-z]{2,3})$")
-_DONEM = re.compile(r"tarih araligi\s*:\s*(\d{2}\.\d{2}\.\d{4}) \d{2}:\d{2}\s*-\s*(\d{2}\.\d{2}\.\d{4}) \d{2}:\d{2}")
+_DONEM = re.compile(r"tarih araligi\s*:\s*(\d{2}\.\d{2}\.\d{4}) \d{2}:\d{2}\s*-\s*(\d{2}\.\d{2}\.\d{4}) (\d{2}):(\d{2})")
+_DUZENLEME = re.compile(r"belge duzenleme tarihi\s*:\s*(\d{2})\.(\d{2})\.(\d{4})\D+(\d{2}):(\d{2})(?::(\d{2}))?")
 _HAREKETSIZ = "hareket bulunmamaktadir"
 _BANKA = "turkiye is bankasi"
 _TARIH = re.compile(r"^(\d{2})\.(\d{2})\.(\d{4})$")
@@ -55,6 +58,7 @@ _HAREKET = {  # ek hesap sütunu var mı → hareket satırının kalıbı (tari
     False: re.compile(rf"^(?P<kanal>.+?)\s+(?P<tutar>{_TUTAR})\s+(?P<bakiye>{_TUTAR})\s+(?P<kod>\S+)\s*(?P<aciklama>.*)$"),
 }
 _SAYFA = re.compile(r"^sayfa \d+ / \d+$")
+_AN_ICINDE = re.compile(r"\d{2}/\d{2}/\d{4}-\d{2}:\d{2}:\d{2}")
 _SAYFA_YAZILARI = ("(*) cekilen tutar", "bu hesap ozeti", "turkiye is bankasi as |", "islem saatleri", "bakiyesi islem", _TABLO_BASI)
 
 
@@ -66,6 +70,36 @@ def _tarih(yazi: str) -> date:
         except ValueError:
             pass
     raise OkumaHatasi("tarih", f"tarih okunamadı: '{yazi[:20]}' (beklenen 31.05.2026)")
+
+
+def _duzenleme_ani(satirlar: list[Satir]) -> datetime | None:
+    """"Belge Düzenleme Tarihi: 01.06.2026 - 14:29:10"; yoksa ya da okunamazsa None (kural uygulanmaz)."""
+    yer = _bul(satirlar, _DUZENLEME)
+    if yer is None:
+        return None
+    e = yer[1]
+    try:
+        return datetime(int(e.group(3)), int(e.group(2)), int(e.group(1)), int(e.group(4)), int(e.group(5)), int(e.group(6) or 0))
+    except ValueError:
+        return None
+
+
+def _donem_bitisi(e: re.Match[str]) -> datetime | None:
+    try:
+        son = _tarih(e.group(2))
+    except OkumaHatasi:
+        return None
+    return datetime(son.year, son.month, son.day, int(e.group(3)), int(e.group(4)), 59)
+
+
+def _yapisik_hareket_mi(metin: str, desen: re.Pattern[str]) -> bool:
+    """Satırın ortasında tam bir hareket (tarih/saat · kanal · tutar · bakiye …) var mı — başlığa ya da başka yazıya yapışmış hareket. Açıklamada
+    ya da dipnotta yalnız tarih/saat geçmesi hareket sayılmaz (T-170 ikinci doğrulama)."""
+    for konum in _AN_ICINDE.finditer(metin):
+        e = _AN.match(metin[konum.start():])
+        if e is not None and desen.match(e.group(7)):
+            return True
+    return False
 
 
 def _kaynak(s: Satir) -> Kaynak:
@@ -114,11 +148,15 @@ class IsBankasiHesapOzetiPdf:
         hareketsiz = any(_HAREKETSIZ in duz_yazi(s.metin) for s in satirlar)
         hareketler = [] if hareketsiz else _hareketler(satirlar)
         acilis = kapanis if hareketsiz else hareketler[0].bakiye - hareketler[0].tutar  # type: ignore[operator]  # bakiye zorunlu
+        kapanis_yeri = _kaynak(bakiye_yeri[0])
+        son = donem_sonrasi_kapanis(kapanis, hareketler, _duzenleme_ani(satirlar), _donem_bitisi(donem[1]))
+        if son is not None:  # belge dönemden sonra düzenlenmiş, Mevcut Bakiye sonraki hareketleri de içeriyor
+            kapanis, kapanis_yeri = son.bakiye, son.kaynak  # type: ignore[assignment]  # bakiye zorunlu
         return [Ekstre(
             okuyucu=f"{AD}/{SURUM}", banka=BANKA, iban=hesap, tarih=tarih, para_birimi=para_birimi, acilis=acilis, kapanis=kapanis,
             hareketler=tuple(hareketler), banka_borc_toplami=None, banka_alacak_toplami=None,
             kaynaklar={"iban": _kaynak(iban_yeri[0]), "tarih": _kaynak(donem[0]), "para_birimi": _kaynak(bakiye_yeri[0]),
-                       "acilis": hareketler[0].kaynak if hareketler else _kaynak(bakiye_yeri[0]), "kapanis": _kaynak(bakiye_yeri[0])},
+                       "acilis": hareketler[0].kaynak if hareketler else _kaynak(bakiye_yeri[0]), "kapanis": kapanis_yeri},
             banka_kodu=BANKA_KODU, donem_basi=donem_basi,
         )]
 
@@ -138,9 +176,11 @@ def _hareketler(satirlar: list[Satir]) -> list[Hareket]:
     desen = _HAREKET[ek_hesap]
     hareketler: list[Hareket] = []
     anlar: list[datetime] = []
-    for s in satirlar[bas + 1:]:
+    for s in satirlar[bas:]:  # başlığın kendisi de: tek satırlık başlığa yapışan hareket (ek hesapsız düzen)
         e = _AN.match(s.metin)
         if e is None:
+            if _yapisik_hareket_mi(s.metin, desen):  # hareket satırın başında değil (başlığa yapışmış, düzen kaymış): sessizce düşmesin
+                raise OkumaHatasi("deger", f"{s.sayfa}. sayfa {s.no}. satırda tarih/saatli bir hareket tablonun düzenine uymuyor", s.no)
             if hareketler and not _sayfa_yazisi_mi(duz_yazi(s.metin)):  # açıklamanın devamı
                 hareketler[-1] = replace(hareketler[-1], aciklama=f"{hareketler[-1].aciklama} {s.metin}".strip())
             continue

@@ -18,7 +18,7 @@ Ekstre okuyucu düzeni (T-12) — bütün banka okuyucularının ortak dili ve h
 from __future__ import annotations
 
 from dataclasses import dataclass, field
-from datetime import date, timedelta
+from datetime import date, datetime, timedelta
 from decimal import Decimal
 from collections.abc import Sequence
 from typing import Protocol
@@ -174,6 +174,21 @@ def bakiye_zincirini_denetle(hareketler: list[Hareket], acilis: Decimal | None =
             raise OkumaHatasi("deger", f"{h.kaynak.satir}. satırda bakiye zinciri tutmuyor: {duz_yaz(onceki)} + {duz_yaz(h.tutar)} ≠ "
                                        f"{duz_yaz(h.bakiye)} (tablo sırası bozuk ya da satır eksik)", h.kaynak.satir)
         onceki = h.bakiye
+
+
+def donem_sonrasi_kapanis(anlik: Decimal, hareketler: Sequence[Hareket], belge_ani: datetime | None,
+                          donem_bitisi: datetime | None) -> Hareket | None:
+    """Belgenin yazdığı bakiye belgenin DÜZENLENDİĞİ anın bakiyesiyse (İş Bankası "Mevcut Bakiye") ve belge dönem bittikten SONRA
+    düzenlendiyse, dönemden sonraki hareketler de o bakiyeye girmiştir: dönemin kapanışı en yeni hareketin bakiyesidir — o hareket
+    döner (çağıran kapanışı ve yerini ondan alır). Öteki durumlarda None, kapanış belgenin yazdığı bakiyedir: dönem içinde
+    düzenlenmiş belgede ayrışma açıklanamaz, doğrulama "açılış + hareketler = kapanış" tutmaz, belge insana düşer.
+    🔴 Gerçek İş Bankası özeti (04.03.2026, dönem 04.03 08:00 – 05.03 07:59, belge 05.03'te dönemden sonra düzenlenmiş): Mevcut Bakiye
+    son hareketin bakiyesinden farklıydı, belge "kendi içinde tutmuyor" diye OKUNAMADI oluyor, ertesi gün de süreklilik düşüyordu; ertesi
+    günün açılışı son hareketin bakiyesine eşitti (45 gerçek özetin 1'i)."""
+    if not hareketler or belge_ani is None or donem_bitisi is None or belge_ani <= donem_bitisi:
+        return None
+    son = hareketler[-1]
+    return son if son.bakiye is not None and son.bakiye != anlik else None
 
 
 class EkstreOkuyucu(Protocol):

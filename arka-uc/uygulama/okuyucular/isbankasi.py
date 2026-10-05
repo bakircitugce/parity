@@ -8,6 +8,8 @@ altta tek hücreli dipnotlar.
 - IBAN "IBAN:" etiketinden (sağlaması tutmalı).
 - Kapanış ve para birimi "Mevcut Bakiye: 469,35 TL" değerinden (tutar + para birimi; "TL" → TRY). "Ürün-Döviz Tipi" para birimi
   taşımaz ("Vadesiz Hesap"); "Net Bakiye" (blokeler düşülmüş kullanılabilir tutar) okunmaz — mutabakat mevcut bakiyeyledir.
+  Mevcut Bakiye belgenin DÜZENLENDİĞİ anın bakiyesidir ("Belge Düzenleme Tarihi"): belge dönem bittikten sonra düzenlendiyse ve
+  ikisi ayrışıyorsa dönemin kapanışı son hareketin bakiyesidir (ekstre.donem_sonrasi_kapanis; 🔴 gerçek 04.03.2026 özeti).
 - Tarih "Sorgulama Kriterleri: Tarih Aralığı: 05.08.2026 08:00-06.08.2026 07:59" döneminden. Bankanın günü sabah 08:00'de başlar,
   ertesi sabah 07:59'da biter; ekstre DÖNEMİN BAŞLADIĞI güne aittir (06.08 sabahı gelen belge 05.08'in banka bakiyesidir — Tuğçe'nin
   akışı, T-38 kararı). Aynı gün içinde başlayıp biten dönem o güne. Bunların dışında birden çok günü kapsayan dönem OKUNAMADI:
@@ -21,7 +23,7 @@ altta tek hücreli dipnotlar.
   açılış = kapanış (dönemde hareket olmadığını belgenin kendisi söyler; önceki günle süreklilik denetimi bağımsız kanıt olarak
   kalır). Bakiye zinciri her satırda tutmalı (önceki bakiye + tutar = bakiye); tutmazsa OKUNAMADI (satır söylenir) — sırası bozuk
   ya da satırı eksik tablo tahminle okunmaz (ekstre.bakiye_zincirini_denetle). Son bakiye = "Mevcut Bakiye" eşitliği doğrulamada bakılır
-  (açılış + hareketler = kapanış).
+  (açılış + hareketler = kapanış) — dönemden sonra düzenlenmiş belgede kapanış son hareketin bakiyesi olduğundan bu eşitlik zincirden gelir.
 - Sayı hücreleri Excel'in ikili sayısıdır, kesin çevrilir (tablo.excel_sayisi); metin tutarlar Türkçe yazımdır, İngilizce yazım OKUNAMADI.
 - Bir etiket birden çok kez ve farklı değerle geçiyorsa OKUNAMADI (etiketli okuyucusuyla aynı kural; GPT S1, 27.09.2026).
 - Bankanın borç/alacak toplamı belgede yoktur (doğrulamada "yapılamadı", zorunlu değil).
@@ -35,7 +37,7 @@ from datetime import date, datetime, timedelta
 from decimal import Decimal
 
 from .. import iban, para
-from .ekstre import Ekstre, Hareket, Kaynak, bakiye_zincirini_denetle, donem_cozumu
+from .ekstre import Ekstre, Hareket, Kaynak, bakiye_zincirini_denetle, donem_cozumu, donem_sonrasi_kapanis
 from .tablo import OkumaHatasi, bos_mu, etiket_yazimi, metin, tarih_hucresi, tutar_bicimi_sec, tutar_hucresi
 
 AD, SURUM = "isbankasi_hesap_ozeti", 1
@@ -93,6 +95,34 @@ def _donem_gunu(yazi: str) -> tuple[date, date | None]:
         return donem_cozumu(bas, son)
     raise OkumaHatasi("tarih", f"dönem birden çok günü kapsıyor ({e.group(1)} {e.group(2)}:{e.group(3)} – {e.group(4)} "
                                f"{e.group(5)}:{e.group(6)}); ekstrenin hangi güne ait olduğu tahmin edilmez")
+
+
+_DUZENLEME_ETIKETI = etiket_yazimi("Belge Düzenleme Tarihi")
+_DUZENLEME = re.compile(r"(\d{2})\.(\d{2})\.(\d{4})\D+(\d{2}):(\d{2})(?::(\d{2}))?")
+
+
+def _duzenleme_ani(satirlar: list[list[object]]) -> datetime | None:
+    """"Belge Düzenleme Tarihi:" etiketinin sağındaki ilk dolu hücre ("05.03.2026 - 09:31:12"); yoksa ya da okunamazsa None (kural
+    uygulanmaz, kapanış Mevcut Bakiye kalır)."""
+    for satir in satirlar:
+        dolu = _dolu(satir)
+        for j, (_, hucre) in enumerate(dolu):
+            if etiket_yazimi(metin(hucre)) == _DUZENLEME_ETIKETI and j + 1 < len(dolu):
+                e = _DUZENLEME.search(metin(dolu[j + 1][1]))
+                try:
+                    return datetime(int(e.group(3)), int(e.group(2)), int(e.group(1)), int(e.group(4)), int(e.group(5)),
+                                    int(e.group(6) or 0)) if e else None
+                except ValueError:
+                    return None
+    return None
+
+
+def _donem_bitisi(yazi: str) -> datetime | None:
+    e = _DONEM.search(yazi)
+    if not e:
+        return None
+    son = tarih_hucresi(e.group(4))
+    return datetime(son.year, son.month, son.day, int(e.group(5)), int(e.group(6)), 59)
 
 
 def _bakiye(hucre: object, bicim: str) -> tuple[Decimal, str]:
@@ -156,12 +186,26 @@ def _baslik(satirlar: list[list[object]]) -> tuple[int, dict[str, int]]:
     raise OkumaHatasi("baslik", "hareket tablosunun başlığı bulunamadı (Tarih/Saat · İşlem Tutarı* · Bakiye)")
 
 
-def _hareket_satirlari(satirlar: list[list[object]], baslik: int) -> list[tuple[int, list[object]]]:
+def _hareket_satirlari(satirlar: list[list[object]], baslik: int, tarih_kolonu: int) -> list[tuple[int, list[object]]]:
+    """Başlığın altındaki hareket satırları; boş satır ya da tek hücreli dipnotta tablo biter. Tablo bittikten SONRA Tarih/Saat sütununda
+    tarih taşıyan satır kalırsa OKUNAMADI: tablonun ortasındaki bir boşluk en yeni hareketleri sessizce düşürmesin (T-170 incelemesi —
+    kapanış dönemden sonra düzenlenmiş belgede son hareketin bakiyesinden alındığı için kesik tablo başka yoldan yakalanmaz)."""
     sonuc = []
+    bitis = len(satirlar)
     for i in range(baslik + 1, len(satirlar)):
         if len(_dolu(satirlar[i])) < 2:  # boş satır ya da tek hücreli dipnot: tablo bitti
+            bitis = i
             break
         sonuc.append((i, satirlar[i]))
+    for i in range(bitis + 1, len(satirlar)):
+        hucre = satirlar[i][tarih_kolonu] if tarih_kolonu < len(satirlar[i]) else None
+        try:
+            tarihli = _tarih(hucre) is not None  # metin ("05/08/2026-14:30:08") ya da Excel'in tarih hücresi
+        except OkumaHatasi:
+            tarihli = False  # dipnot ya da başka yazı: hareket değil
+        if tarihli and len(_dolu(satirlar[i])) >= 2:
+            raise OkumaHatasi("deger", f"{i + 1}. satırda tablo bittikten sonra hareket satırı var (tablonun ortasında boşluk): "
+                                       "hareketler eksik okunurdu", i + 1)
     return sonuc
 
 
@@ -211,7 +255,7 @@ class IsBankasiHesapOzeti:
         _celiski_var_mi(tekrarlar)
         etiket = {alan: gecisler[0] for alan, gecisler in tekrarlar.items()}
         baslik_satiri, kolonlar = _baslik(satirlar)
-        hareket_satirlari = _hareket_satirlari(satirlar, baslik_satiri)
+        hareket_satirlari = _hareket_satirlari(satirlar, baslik_satiri, kolonlar["islem_tarihi"])
         kapanis_kaynak, kapanis_hucre = etiket["kapanis"]
         kapanis_yazisi = _BAKIYE.fullmatch(metin(kapanis_hucre))
         bicim = _yazim(([kapanis_yazisi.group("tutar")] if kapanis_yazisi else []) +
@@ -229,6 +273,10 @@ class IsBankasiHesapOzeti:
             kaynaklar["acilis"] = Kaynak(hareketler[0].kaynak.satir, kolonlar["bakiye"] + 1)
         else:
             acilis = kapanis  # dönemde hareket yok: belge açılışın kapanışa eşit olduğunu söyler
+        son = donem_sonrasi_kapanis(kapanis, hareketler, _duzenleme_ani(satirlar), _donem_bitisi(metin(etiket["donem"][1])))
+        if son is not None:  # belge dönemden sonra düzenlenmiş, Mevcut Bakiye sonraki hareketleri de içeriyor
+            kapanis = son.bakiye  # type: ignore[assignment]  # bakiye zorunlu (yukarıda)
+            kaynaklar["kapanis"] = Kaynak(son.kaynak.satir, kolonlar["bakiye"] + 1)
         return [Ekstre(
             okuyucu=f"{AD}/{SURUM}", banka=BANKA, iban=hesap, tarih=tarih, para_birimi=para_birimi, acilis=acilis, kapanis=kapanis,
             hareketler=tuple(hareketler), banka_borc_toplami=None, banka_alacak_toplami=None, kaynaklar=kaynaklar, donem_basi=donem_basi,

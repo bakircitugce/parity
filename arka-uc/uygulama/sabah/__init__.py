@@ -29,18 +29,21 @@ Ortak kutu: Outlook'ta posta kutusu önce Namespace.Folders'ta (profildeki kutul
 kendiliğinden eklenir ve klasör ağacının tamamı orada görünür. Bulunamazsa GetSharedDefaultFolder'a düşülür: kutu profilde değil ama
 izin var; bu yol yalnız gelen kutusunu güvenle verir (alt klasörler önbellekli kipte okunamayabilir). Ayrıntı outlook_klasor.py.
 
-VARSAYIMLAR — Tuğçe'nin betiği ve ayrıntıları gelince TEK TEK denetlenecek (hepsi ayarla değişir, kod değişmez):
+VARSAYIMLAR — Tuğçe'nin betiği ve ayrıntıları gelince TEK TEK denetlenecek (çoğu ayarla değişir; 3'teki arama aralığı ve günün
+kuralı koddadır — T-168, ürün sahibinin kararı):
  1. E-postalar Outlook'tan okunur (POSTA_KAYNAGI=outlook); betik bir klasöre kaydediyorsa ilk gün POSTA_KAYNAGI=klasor + POSTA_KLASORU.
  2. Banka e-postaları "farklı bir posta kutusuna" (ortak kutu olabilir) düşüyor: OUTLOOK_POSTA_KUTUSU = Outlook'ta görünen kutu adı ya da
     adresi; boşsa kişinin kendi kutusu. Klasör OUTLOOK_KLASORU (kökten, Outlook'ta göründüğü gibi: "Gelen Kutusu/Bankalar"); boşsa gelen
     kutusu (dilden bağımsız bulunur).
  3. Hangi e-posta hangi günün (T-168, Tuğçe 05.10.2026: "4'ünün mutabakatı için 3, 4 ve 5'ine bakıyorum"): önceki mutabakat gününün
-    00:00'ından şimdiye kadar (en çok sonraki mutabakat gününün sonuna kadar: 3, 4, 5) gelenler aranır, gün e-postanın İÇİNDEKİ ekstrenin tarihinden (pencere.py,
-    gun_karari.py). Geliş saati penceresi yalnız içinden tarih okunamayan e-posta için: günün kendisinde 00:00'dan ertesi mutabakat
-    gününün 12:00'sine kadar (POSTA_PENCERE_BASLANGIC / _BITIS / _BITIS_GUNU). Pencereler üst
-    üste binebilir (sabah gelen bir e-posta iki günün penceresinde): bir e-posta TEK güne yüklenir — önce başlatılan gün alır (secim.py).
-    Kesin bölme istenirse BASLANGIC = BITIS (ör. 12:00 → ertesi 12:00) yapılır.
- 4. "Ertesi gün" hafta sonunu ve tatili atlar, ay sonu gününü sayar (T-105: 31.10.2026 Cumartesi mutabakat günü).
+    00:00'ından şimdiye kadar (en çok sonraki İŞ gününün sonuna kadar: 3, 4, 5) gelenler aranır; e-posta, İÇİNDEKİ ekstrenin TEK sahibi
+    olan güne alınır (pencere.py, gun_karari.py: kendi tarihi; sabah cetveli ve hafta sonu / tatil tarihli belge önceki mutabakat günü).
+    Geliş saati penceresi yalnız içinden tarih okunamayan e-posta için: günün kendisinde 00:00'dan ertesi mutabakat gününün 12:00'sine
+    kadar (POSTA_PENCERE_BASLANGIC / _BITIS / _BITIS_GUNU). Aralıklar üst üste biner: bir e-posta TEK güne yüklenir — iki günün
+    ekstresini taşıyan ya da tarihsiz e-postayı önce başlatılan gün alır (secim.py). Kesin bölme istenirse BASLANGIC = BITIS (ör.
+    12:00 → ertesi 12:00) yapılır.
+ 4. Geliş saati penceresinin "ertesi günü" hafta sonunu ve tatili atlar, ay sonu gününü sayar (T-105: 31.10.2026 Cumartesi mutabakat
+    günü); arama aralığının sonu ise sonraki İŞ günüdür (ay sonu Cumartesisinden önceki Cuma'nın ekstresi Pazartesi gelir).
  5. Gönderen süzgeci hesap listesinin posta_gondericisi kolonudur (adresin içinde küçük harfle arama, alan adı da yeter — sabah toplamanın
     kuralı). Eşleşmeyen e-posta kaydedilmez, yüklenmez; kaçının atlandığı (maskeli alan adıyla) söylenir.
  6. MAILLER boş açılır (Tuğçe'nin bankalara/ekibe yazışmaları; belge değil). Konu süzgeci yok.

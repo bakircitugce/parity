@@ -106,23 +106,36 @@ def gunu_oku(bag: psycopg.Connection, gun: Gun, islem_listesi: bool | None = Non
     ad_sayisi = Counter(ad for _, ad, _, _ in dosyalar)
     onbellek = okuma_onbellegi.hazirla(bag, [icerik for _, _, _, icerik in dosyalar])  # T-58: kayıtlar tek sorguda
     okunanlar: list[tuple[int, str, str, DosyaOkumasi]] = []
+    ileri: dict[tuple[int, int], Ekstre] = {}  # T-158: ay sonu gününe ileri yazılan belgenin çekilmeden önceki hâli
     for sira_no, (dosya_id, ad, ozet, icerik) in enumerate(dosyalar, start=1):
         gorunen = ad if ad_sayisi[ad] == 1 else f"{ad} (#{dosya_id})"
         ilerleme.adim(gun, "dosya_okunuyor", dosya=gorunen, sira=sira_no, toplam=len(dosyalar))  # T-59: ekran canlı görür
         # gün: tarihsiz T-Base dışa aktarımı ve vadeli listesi için; belgeden saf okuma önbellekten (T-58), gerisi her seferinde
         okuma = dosyayi_oku(gorunen, icerik, gun.tarih, islem_listesi=islem, saf=onbellek.oku(icerik, gorunen))
         # T-118 önce bakiye (önceki gün / 0), sonra T-115 dönem ekstresinin güne çekilmesi (çözülmüş belge "hareketsiz: açılış = kapanış")
-        okuma = replace(okuma, ekstreler=tuple(gune_cek(hareketsiz_bakiye(e, gecmis_db), gun.tarih, tatil) for e in okuma.ekstreler))
+        cozulmus = [hareketsiz_bakiye(e, gecmis_db) for e in okuma.ekstreler]
+        cekilmis = [gune_cek(e, gun.tarih, tatil) for e in cozulmus]
+        ileri.update({(dosya_id, sira): once for sira, (once, sonra) in enumerate(zip(cozulmus, cekilmis), start=1)
+                      if once.tarih < gun.tarih == sonra.tarih})  # T-158 kural 4: ay sonu gününe ileri yazılan
+        okuma = replace(okuma, ekstreler=tuple(cekilmis))
         okunanlar.append((dosya_id, gorunen, ozet, okuma))
     # T-48: IBAN'sız ekstre (banka hesap no, maskeli IBAN) hesap listesiyle TEK hesaba bağlanır; bağlanamayan ayrı listeye düşer
     ilerleme.adim(gun, "hesaplar_baglaniyor", dosya_sayisi=len(dosyalar))
     esleme = {(dosya_id, sira): eslesme.esle(bag, e) for dosya_id, _, _, okuma in okunanlar for sira, e in enumerate(okuma.ekstreler, start=1)}
     bagli = {anahtar: es.ekstre for anahtar, es in esleme.items() if es.bagli}
+    # T-158: ileri yazılan belge yalnız hesabın o güne düşen BAŞKA belgesi yoksa kullanılır (kendi tarihli ya da kural 1–3 ile çekilmiş);
+    # varsa eski gününe döner ("başka gün"): ay sonunun kendi ekstresi dururken Cuma'nınki mükerrer belge çıkarmasın (T-158 incelemesi).
+    # Karar hesaba bağlandıktan SONRA: IBAN'sız belge (MT940 hesap no) hesabını burada bulur.
+    kendi = {e.iban for anahtar, e in bagli.items() if e.tarih == gun.tarih and anahtar not in ileri}
+    for anahtar, once in ileri.items():
+        if anahtar in bagli and bagli[anahtar].iban in kendi:
+            bagli[anahtar] = replace(bagli[anahtar], tarih=once.tarih, donem_basi=once.donem_basi)
     ilerleme.adim(gun, "dogrulaniyor", ekstre=len(bagli))
     gecmis = [*gecmis_db, *bagli.values()]
     return GunOkumasi(tuple(
         OkunanDosya(dosya_id, gorunen, ozet, okuma.tespit, okuma.rapor,
-                    tuple((sira, GunBelgesi(gorunen, bagli[(dosya_id, sira)], dogrula(bagli[(dosya_id, sira)], onceki_kapanis(bagli[(dosya_id, sira)], gecmis), tatil)))
+                    tuple((sira, GunBelgesi(gorunen, bagli[(dosya_id, sira)], dogrula(bagli[(dosya_id, sira)], onceki_kapanis(bagli[(dosya_id, sira)], gecmis), tatil),
+                                            ileri[(dosya_id, sira)].tarih if (dosya_id, sira) in ileri and bagli[(dosya_id, sira)].tarih == gun.tarih else None))
                           for sira in range(1, len(okuma.ekstreler) + 1) if (dosya_id, sira) in bagli),
                     okuma.hata,
                     tuple(Eslesmeyen(sira, es.ekstre, es.durum, tuple(a.iban for a in es.adaylar))

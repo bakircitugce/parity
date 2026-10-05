@@ -109,13 +109,14 @@ def raporu_sakla(bag: psycopg.Connection, dosya_id: int, okuma: RaporOkumasi, he
 def ekstreyi_sakla(bag: psycopg.Connection, dosya_id: int, sira: int, belge: GunBelgesi, hesap_no: dict[str, int]) -> int:
     """Ekstreyi (bir kez) saklar, doğrulamasını günceller; kayıt numarasını döner."""
     e: Ekstre = belge.ekstre
+    tarih = belge.kendi_tarihi or e.tarih  # T-158: ileri yazılan belge (aynı satır Cuma'nın gününde de) kendi tarihiyle
     notu = belge.dogrulama.ozet()[:1000]
     var = bag.execute("SELECT id FROM ekstre WHERE dosya_id = %s AND sira = %s", (dosya_id, sira)).fetchone()
     if var:
         if e.bakiye_kaynagi != "belge":  # T-118: kuraldan gelen bakiye bağlama bağlıdır (önceki gün sonradan yüklenmiş olabilir): yeniden çalıştırmada güncellenir
             bag.execute("UPDATE ekstre SET dogrulama = %s, dogrulama_notu = %s, tarih = %s, acilis = %s, kapanis = %s, bakiye_kaynagi = %s, "
                         "bakiye_kaynagi_tarihi = %s WHERE id = %s",
-                        (belge.dogrulama.sonuc, notu, e.tarih, e.acilis, e.kapanis, e.bakiye_kaynagi, e.bakiye_kaynagi_tarihi, var[0]))
+                        (belge.dogrulama.sonuc, notu, tarih, e.acilis, e.kapanis, e.bakiye_kaynagi, e.bakiye_kaynagi_tarihi, var[0]))
         else:
             bag.execute("UPDATE ekstre SET dogrulama = %s, dogrulama_notu = %s WHERE id = %s", (belge.dogrulama.sonuc, notu, var[0]))
         return var[0]
@@ -124,7 +125,7 @@ def ekstreyi_sakla(bag: psycopg.Connection, dosya_id: int, sira: int, belge: Gun
         "INSERT INTO ekstre (dosya_id, sira, hesap_id, iban, tarih, para_birimi, acilis, kapanis, hareket_sayisi, banka_borc_toplami, "
         "banka_alacak_toplami, okuyucu, dogrulama, dogrulama_notu, kaynak, bakiye_kaynagi, bakiye_kaynagi_tarihi) "
         "VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s) RETURNING id",
-        (dosya_id, sira, hesap_no.get(e.iban), e.iban, e.tarih, e.para_birimi, e.acilis, e.kapanis, len(e.hareketler),
+        (dosya_id, sira, hesap_no.get(e.iban), e.iban, tarih, e.para_birimi, e.acilis, e.kapanis, len(e.hareketler),
          e.banka_borc_toplami, e.banka_alacak_toplami, e.okuyucu, belge.dogrulama.sonuc, notu, kaynak, e.bakiye_kaynagi, e.bakiye_kaynagi_tarihi),
     ).fetchone()[0]
     for h in e.hareketler:

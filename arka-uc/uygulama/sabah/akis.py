@@ -18,8 +18,11 @@ Adımlar canlı (ilerleme.py, iş "sabah": posta_cekiliyor → posta_kaydediliyo
   (durum_api.py) — kaydın adı ve nesnesi (günün etiketi) o okumanın dayanağıdır.
 - Gün klasörünün kökü ekranda seçilen yerdir, seçilmediyse ortam ayarı GUN_KLASORU_KOKU (T-135 eki, kok.py).
 - Hangi e-posta bu günün (T-168, Tuğçe'nin yöntemi): arama aralığı önceki mutabakat gününün 00:00'ından şimdiye kadar (pencere.py);
-  karar e-postanın İÇİNDEKİ ekstrenin tarihinden (gun_karari.py) — başka günün e-postası alınmaz (baskaGununEkstresi); içinden tarih
-  okunamayan e-posta geliş saatiyle eski pencerede ise alınır. Okuma önbelleğine yazılanlar bu turda saklanır (commit).
+  karar e-postanın İÇİNDEKİ ekstrenin sahibi olan günden (gun_karari.py) — başka günün e-postası alınmaz (baskaGununEkstresi); içinden
+  tarih okunamayan e-posta geliş saatiyle eski pencerede ise alınır. Okuma önbelleğine yazılanlar bu turda saklanır (commit).
+- "Şimdi" Türkiye saatidir (klasör kaynağı e-postanın zamanını Türkiye saatine çevirir; Outlook bilgisayarın saatini verir — Tuğçe'nin
+  bilgisayarı Türkiye saatinde). 🔴 T-168 incelemesi: sunucunun saatiyle (datetime.now) Türkiye dışı saat diliminde aralığın son saatleri
+  kayıyordu.
 """
 
 from __future__ import annotations
@@ -47,6 +50,7 @@ from ..mutabakat.kapsam import KapsamHatasi
 from ..mutabakat.saklama import en_eski_ekstre_tarihi
 from ..mutabakat.sorgular import calisma_ozeti
 from ..okuyucular import eposta
+from ..rapor.stil import TURKIYE_SAATI
 from . import gun_karari, gun_klasoru, secim
 from .kaynak import POSTA_KAYDEDILEMEDI, Pencere, PostaBaglantisi, PostaHatasi, PostaKaynagi, PostaOgesi
 from .kok import etkin_kok
@@ -63,7 +67,7 @@ class Sayac:
     yuklenen: int = 0  # bu turda yüklenen ve belgesi güne giren
     zaten_yuklu: int = 0  # belgeleri zaten bu günde
     baska_gunde: int = 0  # belgeleri bu şirketin başka bir gününde (önce başlatılan gün aldı)
-    baska_gunun: int = 0  # T-168: içindeki ekstre başka güne ait (ya da tarihsiz ve geliş saati günün penceresinde değil): alınmadı
+    baska_gunun: int = 0  # T-168: içindeki ekstrenin sahibi başka gün (ya da tarihsiz ve geliş saati günün penceresinde değil): alınmadı
     belgesiz: int = 0  # güne girecek belgesi yok
     okunamayan: int = 0  # kaynakta ya da yüklemede okunamadı
     atlanan_gonderen: int = 0  # pencerede ama gönderen listede yok
@@ -84,10 +88,11 @@ def _alanlar(sayilar: Counter[str]) -> list[dict[str, object]]:
 def sabahi_baslat(bag: psycopg.Connection, gun: Gun, kullanici: Kullanici, adres: str, ayarlar: Ayarlar, kaynak: PostaKaynagi,
                   tatiller: Iterable[date] = (), simdi: datetime | None = None) -> dict[str, object]:
     """Günün sabah akışı; cevap gövdesi (bkz. dosya başı). Kaynağın hatası PostaHatasi olarak, günün reddi UygulamaHatasi olarak çıkar.
-    `simdi`: arama aralığının sonu (yerel saat; verilmezse şimdi — denemeler sabitler)."""
+    `simdi`: arama aralığının sonu (Türkiye saati, dilimsiz; verilmezse şimdi — denemeler sabitler)."""
     ilerleme.basla(gun, "sabah")
     try:
-        return _baslat(bag, gun, kullanici, adres, ayarlar, kaynak, tuple(tatiller), simdi or datetime.now())
+        return _baslat(bag, gun, kullanici, adres, ayarlar, kaynak, tuple(tatiller),
+                       simdi or datetime.now(TURKIYE_SAATI).replace(tzinfo=None, microsecond=0))
     finally:
         ilerleme.bitir(gun)
 
@@ -99,7 +104,7 @@ def _baslat(bag: psycopg.Connection, gun: Gun, kullanici: Kullanici, adres: str,
     except GunKapali as hata:
         raise UygulamaHatasi(409, "gun_kapali", str(hata)) from None
     bag.rollback()  # gün kilidi bırakılır (bkz. dosya başı)
-    pencere = arama_penceresi(gun.tarih, simdi, tatiller)  # T-168: e-postalar burada aranır, gün içindeki ekstrenin tarihinden
+    pencere = arama_penceresi(gun.tarih, simdi, tatiller)  # T-168: e-postalar burada aranır; günü içindeki ekstrenin sahibinden
     klasik = ayardan(gun.tarih, ayarlar, tatiller)  # içinden tarih okunamayan e-posta için geliş saati penceresi (eski kural)
     klasor = gun_klasoru.ac(etkin_kok(bag, ayarlar).yol, gun.tarih)  # ekranda seçilen yer, seçilmediyse ortam ayarı (kok.py)
     sayac = Sayac()
@@ -208,7 +213,7 @@ def _cek_ve_kaydet(bag: psycopg.Connection, gun: Gun, baglanti: PostaBaglantisi,
 
 
 def _bu_gunun_mu(bag: psycopg.Connection, gun: Gun, yol: Path, oge: PostaOgesi, klasik: Pencere, tatiller: tuple[date, ...]) -> bool:
-    """T-168: e-posta bu günün mü — içindeki ekstrenin tarihinden; içinden tarih okunamazsa geliş saati eski pencerede mi (gun_karari.py)."""
+    """T-168: e-posta bu günün mü — içindeki ekstrenin sahibi olan günden; içinden tarih okunamazsa geliş saati eski pencerede mi (gun_karari.py)."""
     try:
         icerik = yol.read_bytes()
     except OSError:  # yükleme de okuyamaz ve sayar (_yukle): karar geliş saatinden

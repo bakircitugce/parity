@@ -52,6 +52,7 @@ class GunBelgesi:
     dosya: str
     ekstre: Ekstre
     dogrulama: Dogrulama
+    kendi_tarihi: date | None = None  # T-158: ay sonu gününe ileri yazılan belgenin kendi günü — veritabanına bu tarih yazılır (saklama)
 
 
 @dataclass(frozen=True)

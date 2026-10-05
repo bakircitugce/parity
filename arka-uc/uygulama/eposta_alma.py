@@ -120,6 +120,17 @@ def _cevap_belgesi(bag: psycopg.Connection, posta: eposta.Eposta) -> bytes | Non
     return belge if tespit_et(belge, "cevap.txt").tur == "ekstre" else None
 
 
+def govde_belgesi(bag: psycopg.Connection, posta: eposta.Eposta) -> bytes | None:
+    """Gövdeden çıkan belge: gövdedeki tabloyu bir okuyucu ekstre olarak tanıyorsa gövdenin kendisi (Garanti), tanımıyorsa eksiz cevabın
+    belgesi (Denizbank "hareket yok"); ikisi de değilse None. Yükleme (epostayi_isle) ve sabah tek tuşun gün kararı (sabah/gun_karari.py)
+    ikisi de bunu kullanır. 🔴 T-168 incelemesi (05.10.2026): karar cevap belgesini kurmuyordu; Denizbank'ın eksiz cevabı tarihsiz sayılıp
+    geliş saatine düşüyor, geç gelen cevap alınmıyordu."""
+    govde = posta.govde.encode("utf-8")
+    if posta.govde.strip() and tespit_et(govde, "govde.txt").tur == "ekstre":
+        return govde
+    return _cevap_belgesi(bag, posta)
+
+
 def epostayi_isle(bag: psycopg.Connection, dosya_id: int, icerik: bytes, gun: Gun | None, kullanici: Kullanici, adres: str,
                   gune_ekle: GuneEkle, bicim: str = "msg") -> dict[str, object]:
     """E-postayı (.msg ya da .eml) çözer, kaydını yazar, eklerini ve okunabilir gövdesini belge yapar; ekrana dönecek özet."""
@@ -134,12 +145,9 @@ def epostayi_isle(bag: psycopg.Connection, dosya_id: int, icerik: bytes, gun: Gu
          posta.govde, len(posta.ekler), posta.kod_sayfasi))
     parcalar = [_parca_kaydet(bag, dosya_id, _temiz_ad(ek.ad, f"ek-{sira}"), ek.icerik, gun, kullanici, adres, gune_ekle)
                 for sira, ek in enumerate(posta.ekler, start=1)]
-    govde = posta.govde.encode("utf-8")
     ad = _temiz_ad(f"{posta.konu or 'e-posta'} (gövde).txt", "e-posta (gövde).txt")
-    if posta.govde.strip() and tespit_et(govde, "govde.txt").tur == "ekstre":  # gövdedeki tabloyu bir okuyucu tanıyor
-        parcalar.append(_parca_kaydet(bag, dosya_id, ad, govde, gun, kullanici, adres, gune_ekle))
-    elif (cevap := _cevap_belgesi(bag, posta)) is not None:  # eksiz cevap (Denizbank "hareket yok"): okuyucusu tanıyor
-        parcalar.append(_parca_kaydet(bag, dosya_id, ad, cevap, gun, kullanici, adres, gune_ekle))
+    if (belge := govde_belgesi(bag, posta)) is not None:  # gövdedeki tablo ya da eksiz cevap (Denizbank "hareket yok"): okuyucusu tanıyor
+        parcalar.append(_parca_kaydet(bag, dosya_id, ad, belge, gun, kullanici, adres, gune_ekle))
     uyarilar: list[str] = []
     if not any(p.gune_eklendi for p in parcalar) if gun is not None else not any(p.tur in GUNE_GIREN_TURLER for p in parcalar):
         uyarilar.append("eposta_okunabilir_belge_yok")

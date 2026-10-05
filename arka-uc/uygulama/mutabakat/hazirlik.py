@@ -40,7 +40,7 @@ from ..okuyucular.ekstre import Ekstre, KismiHata
 from ..okuyucular.tablo import OkumaHatasi
 from ..okuyucular.tbase import RaporOkumasi
 from ..okuyucular.tbase_yatirim import YatirimOkumasi
-from ..takvim import is_gunu_mu
+from ..takvim import ay_sonu_mu, is_gunu_mu
 from .kapsam import GunBelgesi, OkunamayanDosya
 
 _logger = logging.getLogger("parity.okuma")
@@ -124,15 +124,18 @@ def dosyalari_oku(dosyalar: Iterable[tuple[str, bytes]], gun: date | None = None
 
 
 def gune_cek(e: Ekstre, gun: date, tatiller: Iterable[date] = ()) -> Ekstre:
-    """Dönem ekstresi (ay sonu, T-115) dönem içindeki güne, anlık günlük belge yüklendiği önceki güne çekilir — üç kural (3. kural dönemsiz
-    belge için: _anlik_belgeyi_cek):
+    """Dönem ekstresi (ay sonu, T-115) dönem içindeki güne, anlık günlük belge yüklendiği önceki güne çekilir; hafta sonuna / tatile düşen
+    ay sonu gününe önceki günün ekstresi yazılır — dört kural (3. kural dönemsiz belge için: _anlik_belgeyi_cek; 4. kural günden ÖNCEKİ
+    tarihli belge için: _ay_sonu_gunune_cek):
     1. Hareketlerin hepsinin işlem tarihi biliniyorsa (T-117, Tuğçe 02.10: "ilgili gün için mutlaka bakiye var: ya geçmiş günün aynısı ya
        da 0"): günün kapanışı = dönem kapanışı − günden SONRAKİ hareketler; hareketler güne kadar olanlar; açılış dönem başı. Bankanın
        toplamları artık belgeyle tutmaz, silinir. 🔴 Gerçek VakıfBank taraması 25.05–01.06 (26.05 klasöründe) ve Akbank "hesap
        hareketleri" dökümü: dönem sonu bakiyesi 01.06'nındı, 26.05 "başka gün" oluyordu. Günden sonra hareket yoksa yalnız tarih değişir.
     2. Tarihi bilinmeyen hareket varsa eski kural: dönem günün ötesine YALNIZ iş günü olmayan günlerle uzanıyorsa güne yazılır: 🔴 Ziraat'in
        30.04 belgesi "30.04.2026 - 02.05.2026" (1 Mayıs tatil + Cumartesi); arada iş günü varsa dokunulmaz (o günde hareket olmuş olabilir).
-    Dönem günü kapsamıyorsa (gün dönemden önce ya da sonra) dokunulmaz: belge gerçekten başka güne aittir."""
+    Dönem günü kapsamıyorsa (gün dönemden önce ya da sonra) dokunulmaz: belge gerçekten başka güne aittir — 4. kural dışında."""
+    if e.tarih < gun:
+        return _ay_sonu_gunune_cek(e, gun, tatiller)
     if e.donem_basi is None:
         return _anlik_belgeyi_cek(e, gun, tatiller)
     if not (e.donem_basi <= gun < e.tarih):
@@ -153,6 +156,27 @@ def gune_cek(e: Ekstre, gun: date, tatiller: Iterable[date] = ()) -> Ekstre:
     if all(not is_gunu_mu(t, kume) for t in aradakiler):
         return replace(e, tarih=gun)
     return e
+
+
+def _ay_sonu_gunune_cek(e: Ekstre, gun: date, tatiller: Iterable[date]) -> Ekstre:
+    """Kural 4 (T-158; ürün sahibi 05.10.2026 "evet") — ay sonu günü hafta sonuna ya da tatile denk gelince (31.01.2026 ve 28.02.2026
+    Cumartesi) günden ÖNCEKİ bir günün ekstresi ay sonu gününe yazılır, arada iş günü yoksa: iş günü olmayan gün bakiyeyi değiştirmez
+    (değiştirdiyse T-Base / SAP ile fark olarak görünür, sessiz kalmaz). Anlık belge (sabah ya da gün içi cetveli, bakiye_ani) çekilmez:
+    o anın bakiyesidir, günün kapanışı değil. Dönem başı ekstrenin kendi başı ya da günü olur: süreklilik ekstrenin kendi önceki gününe göre
+    denetlenir (aynı belge Cuma'nın gününde de durabilir). 🔴 B5 (04.10 gece): 28.02'de Citibank TL ile Yapı Kredi USD ve EUR Cuma
+    ekstresiyle "yanlış gün" oluyordu; bakiyeleri T-Base ve SAP'a eşitti (Tuğçe'nin ay sonu klasörü). Sabah tek tuş e-postayı yine Cuma'ya
+    alır (sabah/gun_karari.sahip_gunu: tek sahip); ay sonu gününe gerekirse aynı belge elle de yüklenir.
+    Çekilmez: günden SONRA tarihli hareketi olan belge (İş Bankası "30.01 08:00 – 01.02 07:59": Pazar sabahının hareketi kapanışta;
+    takvim gününe göre düşmek bankanın gün sınırını bilmez — eskisi gibi "yanlış gün", insana düşer). Hesabın o güne düşen başka bir
+    belgesi varsa çekilen belge kullanılmaz (okuma.gunu_oku, hesaba bağlandıktan sonra karar verir: mükerrer belge çıkmasın)."""
+    kume = set(tatiller)
+    if is_gunu_mu(gun, kume) or not ay_sonu_mu(gun) or e.bakiye_ani:
+        return e
+    if any(h.islem_tarihi is not None and h.islem_tarihi > gun for h in e.hareketler):
+        return e
+    if any(is_gunu_mu(e.tarih + timedelta(days=k), kume) for k in range(1, (gun - e.tarih).days)):
+        return e
+    return replace(e, tarih=gun, donem_basi=e.donem_basi or e.tarih)
 
 
 def _anlik_belgeyi_cek(e: Ekstre, gun: date, tatiller: Iterable[date]) -> Ekstre:

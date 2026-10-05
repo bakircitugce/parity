@@ -8,8 +8,9 @@ Hangi e-posta alınır (T-135) — gönderen süzgeci, maskeli alan adı ve "bu 
 - Daha önce yüklendi mi (İnternet ileti kimliğiyle; eposta.mesaj_kimligi — elle yüklenen e-posta da sayılır):
     yeni         hiç görülmedi → kaydedilir ve yüklenir
     bu_gunde     belgeleri bu güne bağlı (ikinci başlatma ya da elle yüklenmişti) → yüklenmez; gün klasöründe yoksa kaydedilir
-    baska_gunde  belgeleri bu şirketin BAŞKA bir gününe bağlı → ne kaydedilir ne yüklenir. Pencereler üst üste binebilir (sabahki
-                 e-posta önceki günün ekstresi): önce başlatılan gün alır, e-posta iki güne birden girmez.
+    baska_gunde  belgeleri bu şirketin BAŞKA bir gününe bağlı → ne kaydedilir ne yüklenir: e-posta iki güne birden girmez. Hangi
+                 günün olduğuna içindeki ekstrenin sahibi karar verir (T-168, gun_karari.py); iki günün ekstresini taşıyan ya da
+                 tarihsiz e-postayı önce başlatılan gün alır.
     belgesiz     görüldü ama güne girecek belgesi yok (imza görseli, tanınmayan ek) → yeniden yüklemek bir şey değiştirmez; kaydedilir
     yeniden      belgeleri var ama bu şirketin hiçbir gününe bağlı değil (gün sıfırlandı) → yeniden yüklenir
   İleti kimliği yoksa (kurum içinden gelen bazı e-postalar) e-posta dosyasının içerik özetiyle bakılır: gün klasöründeki dosya ikinci

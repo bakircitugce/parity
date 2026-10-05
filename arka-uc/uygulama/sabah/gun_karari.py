@@ -6,13 +6,23 @@ güne alınır; geliş saati yalnız içinden tarih okunamayan e-postada kullan�
 giriyordu; Garanti'nin üç hesabının belgesi bir gün önce geliyor, geç gelen ya da bankadan sonradan istenen ekstre pencerenin dışında
 kalıyordu. Tuğçe: "4'ünün mutabakatı için 3, 4 ve 5'ine bakıyorum."
 
-- BU_GUN: ekstrelerinden biri günün okumasıyla AYNI kuralla (mutabakat/hazirlik.gune_cek: dönem ekstresi dönem içindeki güne, anlık belge
-  yüklendiği önceki güne) bu güne düşüyor → alınır. Günün okuması da böyle karar verir; ikisi ayrışsaydı e-posta alınıp "yanlış gün" çıkardı.
-- BASKA_GUN: ekstreleri var ama hiçbiri bu güne düşmüyor → alınmaz; kendi günü başlatılınca alınır (çağıran sayar, ekran söyler).
-- BILINMIYOR: okunabilir ekstresi yok (okunamadı, tanınmayan ek, eksiz cevap) → çağıran geliş saatine bakar (eski pencere): okunamayan belge
-  sessizce kaybolmaz, insana düşer (AGENTS 9).
-- Belgeler okuma önbelleğiyle okunur (T-58): aynı belge sonra günün okumasında görüntüden yeniden okunmaz. Gövde de sorulur: Garanti
-  ekstreyi gövdede gönderir (yükleme yolu da öyle yapar: eposta_alma.py).
+- Her ekstrenin TEK sahibi vardır (sahip_gunu): kendi tarihi. İki istisna: sabah gönderimi (Yapı Kredi "22/09 08:00 itibari ile",
+  bakiye_ani "gun_basi") ÖNCEKİ mutabakat gününün kapanışıdır — bankanın günü sabah biter; mutabakat günü olmayan tarihli belge (Pazar
+  16:46 cetveli, Ziraat'in 30.04–02.05 belgesi) önceki mutabakat gününündür. Dönem ekstresi (aylık) kendi tarihinin, yani dönemin SON
+  gününündür; dönemin içindeki günlere gerekirse elle yüklenir.
+  🔴 T-168 incelemesi (05.10.2026): karar önce günün okumasının kuralına (hazirlik.gune_cek: "bu günde kullanılabilir mi") bakıyordu.
+  O kural bir belgeyi birden çok güne uygun bulur: ay sonu belgesini önce başlatılan önceki gün kapıyor (29.09 yeniden kontrol; Cuma
+  30.10'un aralığı Cumartesi 31.10 ay sonunu kapsar), ay sonu günü "ekstre yok" kalıyordu. Hareketli sabah cetveli (bakiyesi önceki
+  günün kapanışı) kendi tarihine gidip orada yanlış günün kapanışı diye karşılaştırılıyordu.
+- Günün okuması (mutabakat/okuma.py) belgeyi sahibi olan günde kabul eder: kendi tarihli belge değişmeden; hareketsiz sabah ve Pazar
+  cetveli ile Ziraat belgesi gune_cek'le o güne çekilir. Hareketli cetvel ve anı bilinmeyen hafta sonu / tatil tarihli belge çekilmez,
+  "yanlış gün" olarak insana düşer — T-168'den önceki gibi (testler/test_sabah_gun_karari.py ikisinin uyumunu ölçer).
+- BU_GUN: ekstrelerinden birinin sahibi bu gün → alınır. BASKA_GUN: ekstreleri var ama hiçbirinin sahibi bu gün değil → alınmaz (çağıran
+  sayar, ekran söyler). BILINMIYOR: okunabilir ekstresi yok (okunamadı, tanınmayan ek) → çağıran geliş saatine bakar (eski pencere):
+  okunamayan belge sessizce kaybolmaz, insana düşer (AGENTS 9).
+- Belgeler yükleme yolunun kurduğu gibi kurulur: ekler, gövde ya da eksiz cevabın belgesi (eposta_alma.govde_belgesi — Garanti ekstreyi
+  gövdede gönderir, Denizbank'ın "hareket yok" cevabı eksizdir). Okuma önbelleğiyle okunur (T-58): aynı belge sonra günün okumasında
+  görüntüden yeniden okunmaz.
 """
 
 from __future__ import annotations
@@ -23,13 +33,24 @@ from datetime import date
 
 import psycopg
 
+from .. import takvim
 from ..dosya_turu import bicim_bul
-from ..mutabakat.hazirlik import gune_cek
+from ..eposta_alma import govde_belgesi
 from ..okuma_onbellegi import onbellek as okuma_onbellegi
 from ..okuyucular import eposta
+from ..okuyucular.ekstre import Ekstre
+from .pencere import onceki_mutabakat_gunu
 
 BU_GUN, BASKA_GUN, BILINMIYOR = "bu_gun", "baska_gun", "bilinmiyor"
 gunluk = logging.getLogger("parity.sabah")
+
+
+def sahip_gunu(e: Ekstre, tatiller: Iterable[date] = ()) -> date:
+    """Ekstrenin tek sahibi olan mutabakat günü (bkz. dosya başı)."""
+    kume = set(tatiller)
+    if e.bakiye_ani == "gun_basi" or not takvim.mutabakat_gunu_mu(e.tarih, kume):
+        return onceki_mutabakat_gunu(e.tarih, kume)
+    return e.tarih
 
 
 def karar(bag: psycopg.Connection, icerik: bytes, gun: date, tatiller: Iterable[date] = ()) -> str:
@@ -40,8 +61,13 @@ def karar(bag: psycopg.Connection, icerik: bytes, gun: date, tatiller: Iterable[
         gunluk.warning("sabah: e-posta çözülemedi; günü geliş saatinden (%s)", type(hata).__name__)
         return BILINMIYOR
     parcalar = [(ek.ad, ek.icerik) for ek in posta.ekler]
-    if posta.govde.strip():
-        parcalar.append(("govde.txt", posta.govde.encode("utf-8")))
+    try:
+        belge = govde_belgesi(bag, posta)
+    except Exception as hata:  # noqa: BLE001 — gövde belge olarak kurulamadı: ekler yine sorulur (veritabanı bozulduysa sonraki sorgu yükseltir)
+        gunluk.warning("sabah: e-postanın gövdesi okunamadı (%s)", type(hata).__name__)
+        belge = None
+    if belge is not None:
+        parcalar.append(("govde.txt", belge))
     kume = set(tatiller)
     onbellek = okuma_onbellegi.hazirla(bag, [i for _, i in parcalar])
     tarihli = False
@@ -55,6 +81,6 @@ def karar(bag: psycopg.Connection, icerik: bytes, gun: date, tatiller: Iterable[
             continue
         for e in saf.ekstre.ekstreler:
             tarihli = True
-            if gune_cek(e, gun, kume).tarih == gun:
+            if sahip_gunu(e, kume) == gun:
                 return BU_GUN
     return BASKA_GUN if tarihli else BILINMIYOR
