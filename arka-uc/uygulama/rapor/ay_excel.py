@@ -5,6 +5,8 @@ Ay raporu (Excel, T-90) — Özet · Ay sonu · Günler · Açık hesaplar; Ayl�
   (günün sonuç ucuyla aynı sorgu). Burada sayım yapılmaz. Tutarlar SAYI hücresi ("#,##0.00", 15 haneye kadar; stil.tutar_degeri),
   adetler sayı, tarihler gerçek tarih, saatler Türkiye saati. Kullanıcıdan gelen yazı (hesap adı, neden, tatil adı) metin kalır; "=" ile
   başlasa da formül olmaz (excel._metin_hucrelerini_sabitle).
+- Sonuç hücresi ekrandaki rozetle aynı: payroll hesabı (ekstresi gelmeyen işaretli hesap, T-143) PAYROLL — kayıtları tutmuyorsa (T-Base
+  ≠ SAP ya da biri boş; T-174 / T-175) FARK'ın kırmızısıyla, tutuyorsa gri (pano_excel ile aynı); öteki sonuçlar sonuç adıyla.
 - Ay sonu: ay sonu gününün bütün hesapları — SAP / T-Base / banka kapanışı, sonuç (ekrandaki rozet rengi), hesabın ay sonu durumu ve
   neden; hesap listesi sırasıyla (günün sonuç tablosu gibi). Ay sonu durumu kuralı ikinci kez yazmaz: OK = ay_sonu.denk_mi, açık = kartın
   açık listesinde, kalanı ay sonu istisnası (kartın istisna sayısıyla aynı tanım). Karşılaştırma yoksa başlığın altında bunu söyleyen tek
@@ -28,10 +30,11 @@ import io
 from openpyxl import Workbook
 
 from ..mutabakat.ay_sonu import denk_mi
+from ..mutabakat.sorgular import payroll_hesabi_mi
 from .ay_etiketleri import AY_RAPORU, GUN_DURUMU, ROL
 from .ay_ozet import alt_baslik, ay_adi, ozet_sayfasi
 from .ay_veri import AyRaporVerisi
-from .etiketler import METIN, SONUC, dil_sec
+from .etiketler import METIN, PAYROLL, SONUC, dil_sec
 from .excel import _metin_hucrelerini_sabitle, sabit_zip
 from .pano_hucre import gun
 from .sayfa import belge_ozellikleri, sayfa_duzeni, tutar_renkleri
@@ -78,6 +81,16 @@ def hesabin_ay_sonu_durumu(satir: dict[str, object], acik_ibanlar: set[str]) -> 
     return "acik" if str(satir["hesap"]["iban"]) in acik_ibanlar else "istisna"  # type: ignore[index]
 
 
+def sonuc_hucresi(satir: dict[str, object], dil: str) -> tuple[str, str]:
+    """Saf: sonuç hücresinin (rozet rengi kodu, yazısı). Payroll hesabı (sorgular.payroll_hesabi_mi) PAYROLL: kayıtları tutmuyorsa —
+    satırda tbaseSapFarki ya da bosBakiye (T-174 / T-175) — FARK'ın kırmızısı, tutuyorsa gri ('payroll' renk tablosunda yok: bilinmeyenin
+    grisi, ekrandaki gri rozet gibi); öteki sonuçlar sonuç adıyla, kendi renginde."""
+    if payroll_hesabi_mi(satir.get("sonuc"), satir.get("istisna")):
+        return ("fark" if satir.get("tbaseSapFarki") or satir.get("bosBakiye") else "payroll"), PAYROLL[dil]
+    kod = str(satir["sonuc"])
+    return kod, SONUC[dil].get(kod, kod)
+
+
 def _ay_sonu_sayfasi(ws, veri: AyRaporVerisi, dil: str, stil: RaporStili) -> None:  # type: ignore[no-untyped-def]
     m = AY_RAPORU[dil]
     _basliklar(ws, m, _AY_SONU_ALANLARI, stil)
@@ -89,10 +102,11 @@ def _ay_sonu_sayfasi(ws, veri: AyRaporVerisi, dil: str, stil: RaporStili) -> Non
     acik_ibanlar = {str(a["iban"]) for a in veri.kart["acik"]}  # type: ignore[attr-defined]
     for satir, s in enumerate(veri.ay_sonu_satirlari, start=2):
         h, kod = s["hesap"], hesabin_ay_sonu_durumu(s, acik_ibanlar)
+        renk, etiket = sonuc_hucresi(s, dil)
         _satir(ws, satir, [h["ad"], h["iban"], h["banka"], h["paraBirimi"], tutar_degeri(s["sap"]),  # type: ignore[index]
-                           tutar_degeri(s["tbase"]), tutar_degeri(s["banka"]), SONUC[dil].get(str(s["sonuc"]), str(s["sonuc"])),
-                           m[f"hesap_{kod}"], s["sebep"]], _AY_SONU_TURLERI, stil, satir_tonu(str(s["sonuc"])))
-        rozet(ws.cell(row=satir, column=8), str(s["sonuc"]))
+                           tutar_degeri(s["tbase"]), tutar_degeri(s["banka"]), etiket,
+                           m[f"hesap_{kod}"], s["sebep"]], _AY_SONU_TURLERI, stil, satir_tonu(renk))
+        rozet(ws.cell(row=satir, column=8), renk)
         rozet(ws.cell(row=satir, column=9), kod)
     if veri.ay_sonu_satirlari:
         tutar_renkleri(ws, f"E2:G{len(veri.ay_sonu_satirlari) + 1}")
@@ -145,9 +159,10 @@ def _acik_sayfasi(ws, veri: AyRaporVerisi, dil: str, stil: RaporStili) -> None: 
         return
     for satir, a in enumerate(aciklar, start=2):
         son_ok = gun(a["sonOkTarihi"]) if a["sonOkTarihi"] else m["son_ok_yok"]
-        _satir(ws, satir, [a["ad"], a["iban"], a["banka"], a["paraBirimi"], SONUC[dil].get(str(a["sonuc"]), str(a["sonuc"])), a["neden"],
-                           a["kacGundurAcik"], son_ok], _ACIK_TURLERI, stil, satir_tonu(str(a["sonuc"])))
-        rozet(ws.cell(row=satir, column=5), str(a["sonuc"]))
+        renk, etiket = sonuc_hucresi(a, dil)  # T-174: açık listesindeki payroll kırmızı PAYROLL (ekrandaki gibi)
+        _satir(ws, satir, [a["ad"], a["iban"], a["banka"], a["paraBirimi"], etiket, a["neden"],
+                           a["kacGundurAcik"], son_ok], _ACIK_TURLERI, stil, satir_tonu(renk))
+        rozet(ws.cell(row=satir, column=5), renk)
     ws.auto_filter.ref = ws.dimensions
 
 

@@ -16,6 +16,9 @@ yalnız çizer, saymaz. Ay gövdesine yalnız TOPLU_YUKLEME açıkken girer (ay_
   Kesin karar çalıştırmanındır (kapsam.py rapor_yok, tarihe bakar): klasörde BAŞKA güne ait bir T-Base raporu dursa takvim
   "karşılaştırılmadı" der (rapor türü var), çalıştırma yine rapor_yok verir; ikisi de gri, ikisi de sessiz değil.
 - Mutabakat günü olmayan gün (hafta sonu / tatil, ay sonu değil): üç alan da None (BOS_ALANLAR; ay_api öteki alanları da nötr verir).
+- T-174 / T-175 (06.10, ürün sahibi "önerdiğin gibi"): kayıtları tutmayan payroll (T-Base ≠ SAP ya da biri boş) ay sonu tanımında da
+  AÇIKTIR (acik_hesap_mi): o günün hücresi kırmızı, sayıya girer — gün ekranının incelenecek sayısıyla çelişmez (önceden hücre yeşil
+  "Açık hesap yok" derken altındaki sayı "1 incelenecek" diyebiliyordu).
 """
 
 from __future__ import annotations

@@ -9,7 +9,10 @@ Günün mutabakatını çalıştırma (T-15) — günün dosyaları → okuma �
   (`ok_eksik`): Tuğçe OK'yi önceki günün işi bittikten sonra Teams'ten / e-postayla alıyor, karşılaştırma boşuna bekliyordu.
   Son onayla kapanmış gün yeniden çalıştırılmaz (`gun_kapali`).
 - `yeniden_hesapla`: ayar ya da hesap listesi değişince kapanmamış günler (bütün şirketlerin) kendiliğinden yeniden hesaplanır;
-  hesaplanamayan günün sonucu geçersiz bırakılır (eski ayarla çıkmış sonuç geçerli görünmesin).
+  hesaplanamayan günün sonucu geçersiz bırakılır (eski ayarla çıkmış sonuç geçerli görünmesin). Kural değişikliği (yeni sürüm, ör.
+  T-171 / T-172) eski açık günleri kendiliğinden yeniden hesaplamaz: gün "Yeniden çalıştır"la yeni kuralı alır (onaylar düşer);
+  kapanmış gün hiç değişmez. T-171'in rozeti ve Fark sütunu kayıttaki kapanışlardan kurulduğu için eski günde de görünür
+  (sorgular.satir_tbase_sap_farki); neden cümlesinin eki ve T-172'nin hafta sonu notu yalnız yeniden çalıştırınca gelir.
 - `sonraki_gunleri_yenile`: bir günün dosyası, belge seçimi değişince ya da gün yeniden çalıştırılınca, o belgelerin en eski
   ekstre tarihinden SONRAKİ öteki açık günler (aynı şirketin, geçerli sonucu olanlar) yeniden hesaplanır — sürekliliği bu
   belgelere dayanan gün, dosyanın bağlandığı günden önce de olabilir (GPT S5, Y2). Kapanmış gün dokunulmaz kalır.

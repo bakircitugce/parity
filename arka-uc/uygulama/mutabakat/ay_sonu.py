@@ -10,7 +10,8 @@ Tuğçe'nin 6 cevabı gelmedi; üç varsayım üç ayrı fonksiyonda durur, ceva
   1 ay sonu günü = takvimin son günü, hafta sonu / tatil olsa da → takvim.ay_sonu_gunu (Tuğçe 30.09 cevapladı — T-105 uygulandı)
   2 denk = motorun sonucu 'ok'; açıklamalı fark denk değil   → denk_mi
   3 önceki günler yalnız görünür; kapanışta bakılmaz         → kapanista_bakilan_gunler (değişirse kart ve ekran tablosu da)
-"Açık hesap" = denk olmayan ve istisna olmayan hesap (acik_hesap_mi; T-114 istisnaları: listede işaretli hesap, sıfır bakiyeli hesap).
+"Açık hesap" = denk olmayan ve istisna olmayan hesap (acik_hesap_mi; T-114 istisnaları: listede işaretli hesap, sıfır bakiyeli hesap;
+T-174 / T-175: ekstresi gelmeyen işaretli hesap — payroll — yalnız T-Base ile SAP tutuyorsa istisnadır).
 Aynı karar başka yerde ikinci kez yazılmaz: kural, gün gövdesi ve ay sonu kartı (ay_karti.py) bunları çağırır.
 Bilerek ayrı: takvimdeki ok / incelenecek sayıları motorun ham sonucudur (sayilar['ok']); "denk" yalnız kartta ve kuralda.
 Kural etkin hesaplara bakar (motor yalnız etkin hesapları karşılaştırır): açık hesap kapatılınca gün yeniden hesaplanır ve
@@ -30,18 +31,28 @@ from .. import takvim
 from ..hatalar import UygulamaHatasi
 from .gun import Gun
 from .gun_durumu import gecerli_calisma
+from .sorgular import calismanin_toleransi, payroll_kayitlari_tutuyor
 
 
-def acik_hesap_mi(sonuc: str, tbase: Decimal | None, sap: Decimal | None, banka: Decimal | None, ay_sonu_istisnasi: bool) -> bool:
+def acik_hesap_mi(sonuc: str, tbase: Decimal | None, sap: Decimal | None, banka: Decimal | None, ay_sonu_istisnasi: bool, *,
+                  tolerans: Decimal) -> bool:
     """Ay sonu kapanışında hesap "açık" mı: denk değil VE istisna değil. İstisnalar (T-114; Tuğçe 30.09.2026, 30.06'yı kendi
     bilgisayarında denerken 11 açık hesapla gün kapanmadı): (1) listede "ay sonu istisnası" işaretli hesap (payroll gibi ekstresi
     gelmeyen hesap); (2) sıfır bakiyeli hesap — T-Base ve SAP kapanışı 0,00 ve güvenilir ekstrenin kapanışı 0,00 YA DA hiç ekstre
     gelmemiş (sonuç 'ekstre_yok'; hareketsiz sıfır hesabın ekstresi gelmez, bu kapanışı engellemez). Banka kapanışının boş olması tek
     başına "ekstre yok" demek DEĞİL: motor okunamadı / mükerrer belge / yanlış gün sonuçlarında da güvenilmeyen kapanışı boş yazar
     (karsilastirma._sonuc) — o hesaplar sıfır defterde de AÇIK kalır, insan bakar (fail-closed; denetim 02.10). T-Base ya da SAP'ta
-    satırı/değeri olmayan hesap da sıfır sayılmaz: açık kalır."""
-    if denk_mi(sonuc) or ay_sonu_istisnasi:
+    satırı/değeri olmayan hesap da sıfır sayılmaz: açık kalır.
+    T-174 / T-175 (06.10.2026, ürün sahibi "önerdiğin gibi"): listede işaretli hesabın ekstresi gelmemişse (payroll) istisna yalnız
+    kayıtları tutuyorsa geçerlidir — T-Base ile SAP'ın ikisi de var ve fark çalıştırmanın toleransının içinde (`tolerans`;
+    sorgular.payroll_kayitlari_tutuyor). Tutmuyorsa (farklı ya da biri boş) hesap AÇIKTIR: ay sonu kapanmaz, takvim kırmızı. İşaretli
+    hesabın öteki sonuçları (ekstre geldi: fark, okunamadı…) T-114'teki gibi istisna kalır. `tolerans` adla verilir (varsayılanı yok).
+    Bilinen sınır (sorgular.satir_tbase_sap_farki ile aynı): iki T-Base satırlı ekstresiz hesapta kayıttaki kapanış ilk satırdandır;
+    "tutuyor mu" kararı o satırla verilir."""
+    if denk_mi(sonuc):
         return False
+    if ay_sonu_istisnasi:
+        return sonuc == "ekstre_yok" and not payroll_kayitlari_tutuyor(tbase, sap, tolerans)
     sifir_bakiye = tbase is not None and sap is not None and tbase == 0 and sap == 0 and (banka == 0 or (banka is None and sonuc == "ekstre_yok"))
     return not sifir_bakiye
 
@@ -70,7 +81,8 @@ def acik_hesap_sayisi(bag: psycopg.Connection, calisma: int) -> int:
     hücresinin rengi (T-127, gun_rengi.py) bunu sayar: "açık hesap" iki yerde iki ayrı tanımla yaşamasın."""
     sonuclar = bag.execute("SELECT m.sonuc, m.tbase_kapanis, m.sap_kapanis, m.banka_kapanis, h.ay_sonu_istisnasi FROM mutabakat m "
                            "JOIN hesap h ON h.id = m.hesap_id WHERE m.calisma_id = %s", (calisma,)).fetchall()
-    return sum(1 for satir in sonuclar if acik_hesap_mi(*satir))
+    tolerans = calismanin_toleransi(bag, calisma)  # T-174: çalıştırmanın toleransı — ay sonu kartı da aynısını kullanır (ay_karti)
+    return sum(1 for satir in sonuclar if acik_hesap_mi(*satir, tolerans=tolerans))
 
 
 def ay_sonu_acik_hesaplari(bag: psycopg.Connection, gun: Gun, tatiller: Iterable[date]) -> int | None:

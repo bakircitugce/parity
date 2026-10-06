@@ -11,14 +11,21 @@ Burada yeni bir karar verilmez: ekranın gösterdiği kaynaklar sayılır ve cü
 Kurallar:
 - Sayılar: toplam, OK (kaçında not var: satırın "not" alanı dolu — T-119), sonra fark, ekstre yok, payroll, öteki sonuçlar motorun
   öncelik sırasıyla (SAYI_SIRASI). Ekstre yok satırı listede ay sonu istisnası işaretli hesabınsa (istisna, T-114) "payroll" (T-143)
-  olarak AYRI sayılır — ekrandaki gri rozet; eksik sayılmaz. Bilinmeyen sonuç kodu da sayılır ("başka sonuç"), sessizce düşmez.
+  olarak AYRI sayılır — ekrandaki gri rozet; eksik sayılmaz. T-Base ≠ SAP olan payroll (T-171, satırda "tbaseSapFarki") ayrı sayılır
+  ("payroll'da T-Base ≠ SAP" — ekranın kırmızı PAYROLL süzgeci; incelenecektir); T-Base ya da SAP'ı boş payroll (T-175, satırda
+  "bosBakiye") da ayrı ("payroll'da T-Base / SAP boş"). Bilinmeyen sonuç kodu da sayılır ("başka sonuç"),
+  sessizce düşmez.
 - Fark: her FARK satırı için banka, hesap, para birimi, ekranda gösterilen fark çifti ve tutarı (gosterilen_fark: arayuz
   gun/sonuclar.ts gosterilenFark ile aynı kural — ayrılan T-Base ise "T-Base − SAP", değilse "banka − SAP"). Farkın izi (T-126) TEK
   hareketse (tek aday) kısa cümle: "muhtemelen 25.08 'HGS …' hareketi, SAP'a işlenmemiş olabilir". İki hareketin toplamı, birden çok aday,
   "yok" ve üç tarafın da farklı olduğu fark (iz orada yalnız ipucu) özete yazılmaz — "muhtemelen" denemez; tamamı ekranda.
   Tekrar eden fark (T-133, ayar TEKRAR_EDEN_FARK açıkken satırda "tekrarEdenFark" — ozet_api ekler): N ≥ 2 ise kalemin sonuna kısa ek
   ("— 12 karşılaştırma günüdür, büyüyor"; öncesi bilinmiyorsa "en az", sınır aşıldıysa "60+"); N = 1'de ve alan yokken ek yok.
-- Uzun liste kesilir: en çok LISTE_SINIRI ad, kalanı "+N daha" (farklar ve ekstre gelmeyenler).
+- T-Base ≠ SAP (T-171): bankayla karşılaştırılamayan satırda (ekstre yok, payroll, yanlış gün, okunamadı…) sunucu "tbaseSapFarki"
+  gönderdiyse farkların ardından ayrı cümle: "T-Base ≠ SAP (bankayla karşılaştırılamayan): Örnek Bank A.Ş. H7 (TRY), T-Base − SAP = 12,00."
+  — böyle satır yoksa cümle yok (paragraf bugünkü gibi). 🔴 T-171 öncesi: paragraf "Fark yok." derken payroll'da T-Base ≠ SAP vardı.
+  T-175: payroll'da T-Base ya da SAP boşsa ardından "Payroll'da boş kayıt: Örnek Bank A.Ş. H7 (TRY) SAP boş." (yoksa cümle yok).
+- Uzun liste kesilir: en çok LISTE_SINIRI ad, kalanı "+N daha" (farklar, T-Base ≠ SAP ve ekstre gelmeyenler).
 - Uyarılar: okunamayan dosya, çok hesaplı belgede okunamayan hesap (T-122), ötekilerin toplamı ("ayrıca N uyarı").
 - Ay sonu yalnız ay sonu gününde: açık hesap sayısı; bilinmiyorsa (karşılaştırması olmayan gün) "kapanamaz" (fail-closed, ay_sonu.py).
   İşlem mutabakatı açıkken ardından işlem denkliği (T-107): açık vadeli kalem ve kontrol edilmeyen liste → "kapanamaz"; denkse "denk";
@@ -40,11 +47,11 @@ from typing import Any
 from ..aciklama import dil_sec
 from ..aciklama_ozet import islenmemis, kisa_tarih, kisalt, tarih, tutar, yaz
 from ..aciklama_tekrar_fark import ozet_eki
-from .sorgular import payroll_mu
+from .sorgular import payroll_hesabi_mi, payroll_mu
 
 LISTE_SINIRI = 5  # özette en çok bu kadar hesap adı; kalanı "+N daha"
-SAYI_SIRASI = ("fark", "ekstre_yok", "beklenmez", "raporda_yok", "yanlis_gun", "mukerrer_belge", "okunamadi", "bakiye_bos",
-               "para_birimi_farkli", "dogrulanamadi")  # OK'tan sonra; DOĞRULANAMADI yalnız eski kayıtlarda (T-119)
+SAYI_SIRASI = ("fark", "payroll_tbase_sap", "payroll_bos", "ekstre_yok", "beklenmez", "raporda_yok", "yanlis_gun", "mukerrer_belge", "okunamadi",
+               "bakiye_bos", "para_birimi_farkli", "dogrulanamadi")  # OK'tan sonra; DOĞRULANAMADI yalnız eski kayıtlarda (T-119)
 _IZ_TARAFLARI = ("banka", "sap", "tbase")  # "hepsi"de iz yalnız ipucu: özete yazılmaz
 
 Satir = Mapping[str, Any]
@@ -52,12 +59,15 @@ Satir = Mapping[str, Any]
 
 def sayilar(satirlar: Sequence[Satir]) -> dict[str, int]:
     """Sonuç türüne göre sayılar: "toplam", "ok", "notlu" (notu dolu OK), SAYI_SIRASI'ndaki türler ve "bilinmeyen". Ekstre yok + istisna
-    → "beklenmez" (ekstre yok sayılmaz)."""
+    → "beklenmez" (ekstre yok sayılmaz); T-Base ≠ SAP ise "payroll_tbase_sap" (T-171), T-Base ya da SAP boşsa "payroll_bos" (T-175)."""
     say: Counter[str] = Counter()
     for s in satirlar:
         kod = str(s.get("sonuc"))
-        if payroll_mu(kod, s.get("istisna")):  # T-147: kural tek yerde (sorgular.payroll_mu)
+        bos = bool(s.get("bosBakiye"))  # T-175: payroll'da T-Base ya da SAP boş (sunucu satıra yazar)
+        if payroll_mu(kod, s.get("istisna"), tbase_sap_ayri=bool(s.get("tbaseSapFarki")), bakiye_bos=bos):  # T-147: kural tek yerde
             kod = "beklenmez"
+        elif payroll_hesabi_mi(kod, s.get("istisna")):  # T-171 / T-175: kayıtları tutmayan payroll — ekranın kırmızı PAYROLL süzgeci
+            kod = "payroll_bos" if bos else "payroll_tbase_sap"
         say[kod if kod == "ok" or kod in SAYI_SIRASI else "bilinmeyen"] += 1
     notlu = sum(1 for s in satirlar if s.get("sonuc") == "ok" and s.get("not"))
     return {"toplam": len(satirlar), "ok": say["ok"], "notlu": notlu, **{k: say[k] for k in (*SAYI_SIRASI, "bilinmeyen")}}
@@ -137,6 +147,22 @@ def _farklar(satirlar: Sequence[Satir], dil: str) -> dict[str, object]:
     return _parca("farklar", yaz("fark_tek" if len(kalemler) == 1 else "fark_cok", {"kalemler": _kesik(kalemler, "; ", dil)}, dil))
 
 
+def _tbase_sap(satirlar: Sequence[Satir], dil: str) -> list[dict[str, object]]:
+    """T-171: bankayla karşılaştırılamayan satırda T-Base ≠ SAP (satırda "tbaseSapFarki"); yoksa parça yok — paragraf bugünkü gibi."""
+    kalemler = [yaz("kalem", {"hesap": hesap_adi(s), "para_birimi": str((s.get("hesap") or {}).get("paraBirimi") or ""),
+                              "cift": yaz("cift.tbaseSap", {}, dil), "tutar": tutar(s["tbaseSapFarki"], dil)}, dil)
+                for s in satirlar if s.get("tbaseSapFarki") is not None and s.get("sonuc") not in ("ok", "fark")]
+    return [_parca("tbase_sap", yaz("tbase_sap", {"kalemler": _kesik(kalemler, "; ", dil)}, dil))] if kalemler else []
+
+
+def _bos_bakiye(satirlar: Sequence[Satir], dil: str) -> list[dict[str, object]]:
+    """T-175: payroll'da T-Base ya da SAP boş (satırda "bosBakiye"); yoksa parça yok — paragraf bugünkü gibi."""
+    kalemler = [yaz("kalem_bos", {"hesap": hesap_adi(s), "para_birimi": str((s.get("hesap") or {}).get("paraBirimi") or ""),
+                                  "bos": yaz("bos.ikisi" if len(s["bosBakiye"]) > 1 else f"bos.{s['bosBakiye'][0]}", {}, dil)}, dil)
+                for s in satirlar if s.get("bosBakiye")]
+    return [_parca("bos_bakiye", yaz("bos_bakiye", {"kalemler": _kesik(kalemler, "; ", dil)}, dil))] if kalemler else []
+
+
 def _eksikler(satirlar: Sequence[Satir], dil: str) -> dict[str, object]:
     adlar = [hesap_adi(s) for s in satirlar if s.get("sonuc") == "ekstre_yok" and not s.get("istisna")]
     if not adlar:
@@ -184,6 +210,11 @@ def ozet_metni(gun: date, sirket: str, satirlar: Sequence[Satir], uyarilar: Sequ
     `gun`, `sirket`: özetin başı ("25.09.2026 SIRKET-A: …"); `ay_sonu` / `acik_hesap`: gün gövdesinin aySonu / aySonuAcikHesap'ı;
     `islem`: gün gövdesinin T-107 alanları (aySonuAcikIslem / aySonuIslemKontrol; işlem mutabakatı kapalıyken boş)."""
     dil = dil_sec(dil)
-    parcalar = [_bas(gun, sirket, sayilar(satirlar), dil), _farklar(satirlar, dil), _eksikler(satirlar, dil), *_uyarilar(uyarilar, dil),
+    tbase_sap, bos_bakiye = _tbase_sap(satirlar, dil), _bos_bakiye(satirlar, dil)
+    # T-171 incelemesi: FARK satırı yokken T-Base ≠ SAP (T-175: ya da boş kayıt) cümlesi varsa "Fark yok." yazılmaz (müdür ilk onu okuyup
+    # fark yok sanmasın)
+    farklar = [] if (tbase_sap or bos_bakiye) and not any(s.get("sonuc") == "fark" for s in satirlar) else [_farklar(satirlar, dil)]
+    parcalar = [_bas(gun, sirket, sayilar(satirlar), dil), *farklar, *tbase_sap, *bos_bakiye, _eksikler(satirlar, dil),
+                *_uyarilar(uyarilar, dil),
                 *_ay_sonu(ay_sonu, acik_hesap, dil), *(_ay_sonu_islem(islem, dil) if ay_sonu else [])]
     return {"metin": " ".join(str(p["metin"]) for p in parcalar), "parcalar": parcalar}

@@ -37,6 +37,9 @@ SABLONLAR: dict[str, dict[str, str]] = {
         "sureklilik_acilis_yok": "belgede açılış bakiyesi yok",
         "sureklilik_tuttu": "{onceki_tarih} kapanışı {onceki_kapanis} = bugünkü açılış",
         "sureklilik_tutmadi": "{onceki_tarih} kapanışı {onceki_kapanis}, bugünkü açılış {acilis}",
+        # T-172 (05.10.2026): arada iş günü yok, takvim günü var ve açılış tutmuyor — denetim yapılamadı; tutarlar ve fark cümlede (sessiz değil)
+        "sureklilik_hafta_sonu": ("hafta sonu / tatil arası: {onceki_tarih} kapanışı {onceki_kapanis}, {acilis_tarihi} açılışı {acilis} (aradaki "
+                                  "fark {aradaki_fark}); arada iş günü yok, fark o günlerde işlenen hareketlerden olabilir"),
         # A3 (ürün sahibi 04.10): "Yapılamadı — belgede bankanın toplamları yok" yeni başlayana sorun gibi okunuyordu; denetim zorunlu
         # değildir (dogrulama.py: yalnız TUTMADIYSA sayılır) — cümle bunu söyler
         "banka_toplamlari_yok": "bu ekstrede bankanın toplam satırı yok; bu denetim yalnız toplam satırı olan ekstrelerde yapılır (sorun değil, sonucu etkilemez)",
@@ -63,10 +66,15 @@ SABLONLAR: dict[str, dict[str, str]] = {
         # zincir kesik (04.10.2026): {denetimler} tek denetimdir, cümlesi "sureklilik_zincir_kesik" ("zincir kesik: …")
         "ok_zincir_kesik": "üç kapanış aynı; ekstre kendi içinde tuttu; {denetimler}",
         "not_zincir_kesik": "{denetimler}",
+        # T-172 hafta sonu / tatil arası: {denetimler} tek denetimdir, cümlesi "sureklilik_hafta_sonu"
+        "ok_hafta_sonu": "üç kapanış aynı; ekstre kendi içinde tuttu; {denetimler}",
+        "not_hafta_sonu": "{denetimler}",
         # T-118 hareketsiz gün kuralı: bankanın bakiyesi ekstreden değil (her sonuç cümlesinin sonuna eklenir)
         "bakiye_kaynagi_onceki_gun": "banka bakiyesi ekstreden değil: belge hareketsiz ve bakiyesiz, {tarih} gününün kapanışı alındı (hareketsiz gün kuralı)",
         "bakiye_kaynagi_sifir": "banka bakiyesi ekstreden değil: belge hareketsiz ve bakiyesiz, önceki ekstre olmadığından 0 alındı (hareketsiz gün kuralı)",
         "hareketsiz_bakiye_cozulmedi": "belge hareketsiz ve bakiyesiz; bakiye önceki günden alınamadı (hesap bağlanamadı, önceki gün belirsiz ya da para birimi farklı)",
+        # T-171 (05.10.2026): bankayla karşılaştırılamayan satırda kayıtlar arasında fark (her sonuç cümlesinin sonuna eklenir)
+        "tbase_sap_farkli": "T-Base ile SAP farklı: T-Base − SAP = {tbase_sap}",
         # T-126 farkın izi (mutabakat/fark_izi.py): FARK satırında bankanın hareketlerinden farkı açıklayan hareket; "izler" hareket grupları
         # (tek: adaylar; cift: ikililer), "islenmemis" tutmayan tarafa göre cümle (_ISLENMEMIS). Bulunamayınca açıkça "yok" (uydurma yok)
         "fark_izi_tek": "fark büyük ihtimalle şu hareketten: {izler} — {islenmemis}",
@@ -88,6 +96,8 @@ SABLONLAR: dict[str, dict[str, str]] = {
         "sureklilik_acilis_yok": "no opening balance in the document",
         "sureklilik_tuttu": "closing of {onceki_tarih} {onceki_kapanis} = today's opening",
         "sureklilik_tutmadi": "closing of {onceki_tarih} is {onceki_kapanis}, today's opening is {acilis}",
+        "sureklilik_hafta_sonu": ("weekend / holiday gap: closing of {onceki_tarih} is {onceki_kapanis}, opening of {acilis_tarihi} is {acilis} "
+                                  "(difference {aradaki_fark}); no business day in between, the difference may come from movements posted on those days"),
         "banka_toplamlari_yok": "this statement has no bank total line; this check runs only on statements that have one (not a problem, the result is not affected)",
         "banka_toplamlari_tutmadi": "the bank's total does not match ({tutmayanlar})",
         "banka_toplami_satiri": "{taraf}: bank {banka}, transactions {hareketler}",
@@ -109,9 +119,12 @@ SABLONLAR: dict[str, dict[str, str]] = {
         "not_ilk_gun": "first day: no earlier statement in the system, continuity not checked",
         "ok_zincir_kesik": "all three closings agree; the statement is consistent in itself; {denetimler}",
         "not_zincir_kesik": "{denetimler}",
+        "ok_hafta_sonu": "all three closings agree; the statement is consistent in itself; {denetimler}",
+        "not_hafta_sonu": "{denetimler}",
         "bakiye_kaynagi_onceki_gun": "bank balance not from the statement: the document has no movement and no balance, the closing of {tarih} was taken (no-movement day rule)",
         "bakiye_kaynagi_sifir": "bank balance not from the statement: the document has no movement and no balance, no earlier statement exists, 0 was taken (no-movement day rule)",
         "hareketsiz_bakiye_cozulmedi": "the document has no movement and no balance; the balance could not be taken from the previous day (account not matched, previous day ambiguous or different currency)",
+        "tbase_sap_farkli": "T-Base and SAP differ: T-Base − SAP = {tbase_sap}",
         "fark_izi_tek": "the difference most likely comes from this transaction: {izler} — {islenmemis}",
         "fark_izi_cift": "the difference most likely comes from these two transactions together: {izler} — {islenmemis}",
         "fark_izi_yok": "no single transaction explains the difference ({sayi} transactions checked; no pair adds up either)",
@@ -134,7 +147,8 @@ _IZ_ACIKLAMA_SINIRI = 60  # bankanın açıklaması cümlede bu kadar karakterde
 _VE = {"tr": " ve ", "en": " and "}
 _TARAF = {"tr": {"borc": "borç", "alacak": "alacak"}, "en": {"borc": "debit", "alacak": "credit"}}
 _BOS = {"sap": "SAP End", "tbase": "T-Base End"}
-_TUTARLAR = {"acilis", "kapanis", "hesaplanan", "onceki_kapanis", "banka_sap", "banka_tbase", "tbase_sap", "banka", "hareketler"}
+_TUTARLAR = {"acilis", "kapanis", "hesaplanan", "onceki_kapanis", "banka_sap", "banka_tbase", "tbase_sap", "banka", "hareketler",
+             "aradaki_fark"}  # T-172: hafta sonu arasındaki fark da tutar gibi biçimlenir (yoksa ekranda ham "250.00" yazar)
 
 
 def dil_sec(dil: str | None) -> str:
@@ -175,7 +189,7 @@ def _bicimle(ad: str, deger: object, dil: str) -> str:
         return _izler(deger, dil)
     if ad == "islenmemis":
         return _ISLENMEMIS[dil][str(deger)]
-    if ad in ("onceki_tarih", "tarih", "ilk_eksik_gun"):
+    if ad in ("onceki_tarih", "tarih", "ilk_eksik_gun", "acilis_tarihi"):
         return _tarih(deger, dil)
     if ad == "tarihler":
         return ", ".join(_tarih(t, dil) for t in deger)  # type: ignore[attr-defined]

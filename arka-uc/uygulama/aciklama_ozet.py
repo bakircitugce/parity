@@ -29,6 +29,8 @@ SABLONLAR: dict[str, dict[str, str]] = {
         "sayi.fark": "{sayi} fark",
         "sayi.ekstre_yok": "{sayi} ekstre yok",
         "sayi.beklenmez": "{sayi} payroll",  # T-143: ekrandaki etiket ve Tuğçe'nin kendi Excel'i
+        "sayi.payroll_tbase_sap": "{sayi} payroll'da T-Base ≠ SAP",  # T-171: incelenecek (ekranın süzgeci)
+        "sayi.payroll_bos": "{sayi} payroll'da T-Base / SAP boş",  # T-175: incelenecek
         "sayi.raporda_yok": "{sayi} raporda yok",
         "sayi.yanlis_gun": "{sayi} yanlış gün",
         "sayi.mukerrer_belge": "{sayi} mükerrer belge",
@@ -49,6 +51,14 @@ SABLONLAR: dict[str, dict[str, str]] = {
         "daha": "+{sayi} daha",
         "eksik_yok": "Ekstre gelmeyen hesap yok.",
         "eksik": "Ekstre gelmeyen: {hesaplar}.",
+        # T-171: bankayla karşılaştırılamayan satırda T-Base ≠ SAP (ekstre yok, payroll, yanlış gün, okunamadı…) — FARK satırı değildir
+        "tbase_sap": "T-Base ≠ SAP (bankayla karşılaştırılamayan): {kalemler}.",
+        # T-175: payroll'da T-Base ya da SAP boş — kayıt eksik, incelenecek
+        "bos_bakiye": "Payroll'da boş kayıt: {kalemler}.",
+        "kalem_bos": "{hesap} ({para_birimi}) {bos} boş",
+        "bos.sap": "SAP",
+        "bos.tbase": "T-Base",
+        "bos.ikisi": "T-Base ve SAP",
         # çalıştırmanın uyarıları
         "okunamayan_dosya": "{sayi} dosya okunamadı.",
         "hesap_okunamadi": "{sayi} hesap çok hesaplı belgede okunamadı.",
@@ -75,6 +85,8 @@ SABLONLAR: dict[str, dict[str, str]] = {
         "sayi.fark": "{sayi} difference{s}",
         "sayi.ekstre_yok": "{sayi} missing statement{s}",
         "sayi.beklenmez": "{sayi} payroll",
+        "sayi.payroll_tbase_sap": "{sayi} payroll with T-Base ≠ SAP",
+        "sayi.payroll_bos": "{sayi} payroll with T-Base / SAP empty",
         "sayi.raporda_yok": "{sayi} not in report",
         "sayi.yanlis_gun": "{sayi} wrong date",
         "sayi.mukerrer_belge": "{sayi} duplicate document{s}",
@@ -94,6 +106,12 @@ SABLONLAR: dict[str, dict[str, str]] = {
         "daha": "+{sayi} more",
         "eksik_yok": "No missing statements.",
         "eksik": "Missing statements: {hesaplar}.",
+        "tbase_sap": "T-Base ≠ SAP (not compared with the bank): {kalemler}.",
+        "bos_bakiye": "Payroll with an empty record: {kalemler}.",
+        "kalem_bos": "{hesap} ({para_birimi}) {bos} empty",
+        "bos.sap": "SAP",
+        "bos.tbase": "T-Base",
+        "bos.ikisi": "T-Base and SAP",
         "okunamayan_dosya": "{sayi} file{s} could not be read.",
         "hesap_okunamadi": "{sayi} account{s} could not be read in a multi-account document.",
         "diger_uyari": "{sayi} other warning{s}.",

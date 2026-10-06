@@ -9,7 +9,8 @@ ve PUT /api/hesaplar/{iban}/etkin (yalnız yönetici; T-56 Hesaplar ekranı).
   kod;sirket_kodu;sirket;banka_kodu;banka;iban;para_birimi;okuyucu;aciklama[;hesap_no][;posta_gondericisi][;ay_sonu_istisnasi][;standart_banka_yazisi]
   `hesap_no` (T-48, isteğe bağlı): bankanın ekstrede yazdığı IBAN dışı hesap kimliği (QNB/HSBC MT940 :25:), birden çok yazım
   "|" ile; hesap_kimligi tablosuna yazılır, IBAN'sız belge bununla hesaba bağlanır (eslesme.py). `ay_sonu_istisnasi` (T-114):
-  "evet" yazılan hesap ay sonu kapanışını engellemez (payroll gibi); kolon yoksa var olan işaretler korunur.
+  "evet" yazılan hesap ay sonu kapanışını engellemez (payroll gibi) — T-174 / T-175: ekstresi gelmeyen işaretli hesabın T-Base ile
+  SAP'ı tutmuyorsa (farklı ya da biri boş) engeller; kolon yoksa var olan işaretler korunur.
   `standart_banka_yazisi` (T-116, göç 0026): standart Excel'in "Banka" sütununa bu hesap için hep yazılan metin (Tuğçe'nin yazdığı
   gibi; içinde ';' varsa CSV'de tırnaklı — csv modülü okur); boşsa rapor ekstrenin kaynağını yazar; kolon yoksa var olan yazı korunur.
   Ay sonu istisnası (payroll) hesapta Banka hücresi bu yazı olsa da HEP boş kalır (T-129: Tuğçe'nin 17 dosyasında 64 payroll satırının
@@ -49,7 +50,8 @@ KOLONLAR = ("kod", "sirket_kodu", "sirket", "banka_kodu", "banka", "iban", "para
 # İsteğe bağlı kolonlar (herhangi biri, zorunlu kolonlardan sonra): hesap_no — bankanın ekstrede yazdığı IBAN dışı hesap kimliği
 # (QNB/HSBC MT940 :25:, T-48); posta_gondericisi — bankanın ekstre gönderen e-posta adresi ya da alan adı (T-33 ek, Tuğçe'nin
 # 28.09 listesi): sabah toplama "e-posta bulundu"yu gönderen adresinin içinde küçük harfle arar. Birden çok yazım "|" ile.
-# ay_sonu_istisnasi — "evet" yazılan hesap (payroll gibi ekstresi gelmeyen) ay sonu kapanışını engellemez (T-114, Tuğçe 30.09);
+# ay_sonu_istisnasi — "evet" yazılan hesap (payroll gibi ekstresi gelmeyen) ay sonu kapanışını engellemez (T-114, Tuğçe 30.09) —
+# T-174 / T-175: T-Base ile SAP'ı tutmuyorsa (farklı ya da biri boş) engeller;
 # boş ya da "hayır" olağan hesap. Kolon başlıkta YOKSA var olan işaretler korunur (kullanıcı alıştığı kolonsuz listeyi yeniden
 # yükleyince payroll işaretleri sessizce silinmesin — denetim 02.10).
 # standart_banka_yazisi — standart Excel'in "Banka" (U) sütununa bu hesap için hep yazılan metin (T-116; ürün sahibi 03.10: Tuğçe'nin

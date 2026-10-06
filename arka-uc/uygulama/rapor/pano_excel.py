@@ -119,14 +119,19 @@ def _hesaplar_sayfasi(ws, d: Donem, dil: str, stil: RaporStili) -> None:  # type
                         m["neden"]], stil)
     hesaplar: list[dict[str, object]] = d["hesaplar"]  # type: ignore[assignment]
     for satir, h in enumerate(hesaplar, start=2):
-        # T-147: payroll hesabı PAYROLL; rozeti gri (DURUM_RENKLERI'nde yok → bilinmeyenin grisi, ekrandaki gri rozet gibi)
+        # T-147: payroll hesabı PAYROLL; rozeti gri (DURUM_RENKLERI'nde yok → bilinmeyenin grisi, ekrandaki gri rozet gibi).
+        # T-171: son günde T-Base ≠ SAP ise (sonTbaseSapFarki) etiket yine PAYROLL, rengi ve satır tonu FARK'ın kırmızısı — ekrandaki gibi.
+        # Neden sütunu kayıttaki cümledir (ekran payroll'da kendi yazısını gösterir): T-171'den sonra çalıştırılan günde cümlede
+        # "T-Base ile SAP farklı: …" vardır; daha önce çalıştırılmış günde yoktur (gün "Yeniden çalıştır"la alır) — bilerek.
         kod = "payroll" if h.get("sonPayroll") else (str(h["sonSonuc"]) if h["sonSonuc"] else "")
         etiket = PAYROLL[dil] if kod == "payroll" else SONUC[dil].get(kod, "")
+        # T-175: T-Base ya da SAP'ı boş payroll da (sonBosBakiye) kırmızı
+        renk = "fark" if kod == "payroll" and (h.get("sonTbaseSapFarki") or h.get("sonBosBakiye")) else kod
         _satir(ws, satir, [h["hesap"], h["iban"], h["banka"], h["paraBirimi"], h["gun"], h["ok"], yuzde(h["okOrani"]),
                            etiket, h["acikYas"] or None, h["sonSebep"]], _HESAP_TURLERI, stil,
-               satir_tonu(kod) if kod else None)
-        if kod:
-            rozet(ws.cell(row=satir, column=8), kod)
+               satir_tonu(renk) if renk else None)
+        if renk:
+            rozet(ws.cell(row=satir, column=8), renk)
     veri_cubugu(ws, 7, 2, len(hesaplar) + 1, CUBUK_YESIL)
     ws.freeze_panes, ws.auto_filter.ref = "A2", ws.dimensions
     genislikler(ws, *_HESAP_GENISLIK)

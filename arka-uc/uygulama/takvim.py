@@ -11,8 +11,8 @@
   listesinden bağımsız. "Mutabakat günü" (`mutabakat_gunu_mu`) = iş günü YA DA ay sonu günü: ay sonu hafta sonu ya da tatil olsa da
   gün adresi açılır (`is_gunu_degilse_dur`). İlk gerçek durum 31.10.2026 Cumartesi; 24.10 Cumartesi ve 01.11 Pazar yine kapalı.
 - Süreklilik ve pano yaşı iş günü sayar: iki belge arasında takvim günü değil, ATLANAN İŞ GÜNÜ önemlidir (`aradaki_is_gunleri`: Cuma
-  → Pazartesi arada iş günü yok, süreklilik denenir; Perşembe → Pazartesi Cuma belgesiz: zincir kesik — dogrulama.py, 04.10.2026;
-  eskiden bir belgesiz iş günü hoş görülüyordu). Hafta sonuna düşen ay sonu günü bu sayımı
+  → Pazartesi arada iş günü yok, süreklilik denenir — tutmazsa hafta sonu notu, T-172; Perşembe → Pazartesi Cuma belgesiz: zincir
+  kesik — dogrulama.py, 04.10.2026; eskiden bir belgesiz iş günü hoş görülüyordu). Hafta sonuna düşen ay sonu günü bu sayımı
   DEĞİŞTİRMEZ: 30.10 Cuma → 31.10 Cumartesi 0, 31.10 → 02.11 Pazartesi 0, ay sonu belgesi yoksa 30.10 → 02.11 yine 0. Pano yaşının
   ve ay sonu kartının zinciri (`ardisik_is_gunleri`) aynı sayımla kurulur: ay sonu Cumartesi karşılaştırılmışsa zincirin halkasıdır,
   karşılaştırılmamışsa hafta sonu gibi boşluktur.

@@ -5,10 +5,13 @@ Seçilen günün (verilmezse geçerli karşılaştırması olan son günün) öz
 geçerli çalıştırma) doğrudan sayılır, yeniden hesaplanmaz:
 - sayilar: sonuç türüne göre hesap sayısı · toplam · ok · okOrani (yüzde, bir ondalık; kayan nokta yok — Decimal)
 - bankalar / sirketler: her biri için toplam, OK, payroll ve incelenecek (= toplam − OK − payroll)
-- payroll (T-147): ekstresi gelmeyen payroll hesabı (sorgular.payroll_mu) — incelenecek de açık da sayılmaz; `sayilar` ham kalır
+- payroll (T-147): ekstresi gelmeyen payroll hesabı (sorgular.payroll_mu) — incelenecek de açık da sayılmaz; `sayilar` ham kalır.
+  T-171: T-Base ≠ SAP olan payroll payroll sayılmaz: incelenecek ve açık kalemdir (kalemde "istisna" ve "tbaseSapFarki" — rozet kırmızı PAYROLL)
+  T-175: T-Base ya da SAP'ı boş payroll da (kalemde "bosBakiye")
 - acikKalemler: OK olmayan her hesap (payroll hariç); yaşı = seçilen günden geriye, geçerli karşılaştırması olan günlerde üst üste kaç
-  KARŞILAŞTIRMA GÜNÜDÜR OK değil (takvim günü değil). Günler aralıksız İŞ GÜNÜ zinciri olmalı (T-38): hafta sonu ve resmî
-  tatil boşluk sayılmaz; karşılaştırması olmayan bir iş günü ya da OK bir gün diziyi bitirir; ilkGun o dizinin ilk günü
+  KARŞILAŞTIRMA GÜNÜDÜR açık kalem (OK değil, payroll değil). Günler aralıksız İŞ GÜNÜ zinciri olmalı (T-38): hafta sonu ve resmî
+  tatil boşluk sayılmaz; karşılaştırması olmayan bir iş günü, OK ya da payroll (T-Base = SAP) bir gün diziyi bitirir; ilkGun o dizinin
+  ilk günü (T-171: payroll'un T-Base = SAP günleri yaşa sayılmaz — yoksa ilk farkın gününde yaş bütün geçmiş kadar çıkardı)
 - gunler: en yeni `gun` günün (geçerli karşılaştırması olanlar) toplam/OK sayısı — eğilim. Pencere seçilen güne bağlı
   değildir; seçilen gün pencerede değilse pencere ona kadar kayar (GPT S11) · sonGun: en yeni gün ("son güne dön")
 Oturum açmış herkes görebilir (okuma). Neden cümlesi `dil`de (mutabakat/sorgular.py neden_metni).
@@ -28,17 +31,36 @@ from fastapi import APIRouter, Depends
 from . import takvim
 from .aciklama import dil_sec
 from .hatalar import UygulamaHatasi
-from .mutabakat.sorgular import PAYROLL_KOSULU, neden_metni, payroll_mu
+from .mutabakat.sorgular import PAYROLL_KOSULU, neden_metni, payroll_bos_bakiye, payroll_mu, satir_tbase_sap_farki
+from .para import duz_yaz
 from .sirketler import Sirket, gorunen_sirketler
 from .veritabani import baglanti
 
 yonlendirici = APIRouter()
 
 _SONUCLAR = (
-    "SELECT h.id, h.kisa_ad, h.iban, s.kod, s.ad, b.kod, b.ad, m.sonuc, m.sebep, m.ayrinti, h.ay_sonu_istisnasi FROM mutabakat m "
+    "SELECT h.id, h.kisa_ad, h.iban, s.kod, s.ad, b.kod, b.ad, m.sonuc, m.sebep, m.ayrinti, h.ay_sonu_istisnasi, "
+    "m.tbase_kapanis, m.sap_kapanis, c.ayarlar ->> 'tolerans' FROM mutabakat m "
     "JOIN mutabakat_calismasi c ON c.id = m.calisma_id AND c.durum = 'gecerli' AND c.tarih = %s AND c.sirket_id = ANY(%s) "
     "JOIN hesap h ON h.id = m.hesap_id JOIN sirket s ON s.id = h.sirket_id JOIN banka b ON b.id = h.banka_id ORDER BY h.id"
 )
+# T-171: satırın sonuna T-Base ≠ SAP farkı eklenir (indeks 14; sorgular.satir_tbase_sap_farki — çalıştırmanın toleransıyla)
+_FARK = 14
+# T-175: ardından payroll'da boş taraflar (indeks 15; sorgular.payroll_bos_bakiye — yoksa None)
+_BOS = 15
+
+
+def tbase_sap_ekle(satirlar: list[tuple]) -> list[tuple]:
+    """(…, sonuc[7], …, ayrinti[9], istisna[10], tbase[11], sap[12], tolerans[13]) satırlarına T-Base ≠ SAP farkını (indeks 14) ve
+    payroll'da boş tarafları (indeks 15, T-175) ekler."""
+    return [(*s, satir_tbase_sap_farki(s[7], s[9], s[11], s[12], Decimal(s[13]) if s[13] else Decimal("0.00")),
+             payroll_bos_bakiye(s[7], s[10], s[11], s[12])) for s in satirlar]
+
+
+def kalem_mi(sonuc: object, istisna: object, tbase_sap: object, bos: object) -> bool:
+    """Açık kalem (incelenecek): OK değil ve payroll değil (T-147; kayıtları tutmayan payroll kalemdir — T-Base ≠ SAP, T-171; T-Base ya
+    da SAP boş, T-175). `tbase_sap`: satir_tbase_sap_farki; `bos`: payroll_bos_bakiye."""
+    return sonuc != "ok" and not payroll_mu(sonuc, istisna, tbase_sap_ayri=tbase_sap is not None, bakiye_bos=bool(bos))
 
 
 def oran(ok: int, toplam: int) -> str:
@@ -54,22 +76,27 @@ def _kirilim(satirlar: list[tuple], kod_yeri: int, ad_yeri: int) -> list[dict[st
         g = gruplar.setdefault(s[kod_yeri], {"kod": s[kod_yeri], "ad": s[ad_yeri], "toplam": 0, "ok": 0, "payroll": 0})
         g["toplam"] = int(g["toplam"]) + 1  # type: ignore[call-overload]
         g["ok"] = int(g["ok"]) + (1 if s[7] == "ok" else 0)  # type: ignore[call-overload]
-        g["payroll"] = int(g["payroll"]) + (1 if payroll_mu(s[7], s[10]) else 0)  # type: ignore[call-overload]
+        g["payroll"] = int(g["payroll"]) + (1 if payroll_mu(s[7], s[10], tbase_sap_ayri=s[_FARK] is not None, bakiye_bos=s[_BOS] is not None) else 0)  # type: ignore[call-overload]
     return [{**g, "incelenecek": int(g["toplam"]) - int(g["ok"]) - int(g["payroll"])}  # type: ignore[call-overload]
             for g in sorted(gruplar.values(), key=lambda g: str(g["kod"]))]
 
 
 def _yaslar(bag: psycopg.Connection, gunler: list[date], acik: set[int], sirketler: list[int]) -> dict[int, tuple[int, date]]:
-    """Hesap → (yaş, ilk gün): seçilen günden (gunler[0]) geriye aralıksız OK olmayan gün sayısı."""
+    """Hesap → (yaş, ilk gün): seçilen günden (gunler[0]) geriye aralıksız açık kalem (kalem_mi) olunan gün sayısı."""
     yas: dict[int, tuple[int, date]] = {h: (1, gunler[0]) for h in acik}
     devam = set(acik)
     for gun in gunler[1:]:
         if not devam:
             break
-        sonuc = dict(bag.execute("SELECT m.hesap_id, m.sonuc FROM mutabakat m JOIN mutabakat_calismasi c ON c.id = m.calisma_id "
-                                 "AND c.durum = 'gecerli' AND c.tarih = %s AND c.sirket_id = ANY(%s)", (gun, sirketler)).fetchall())
+        satirlar = bag.execute(
+            "SELECT m.hesap_id, m.sonuc, m.ayrinti, h.ay_sonu_istisnasi, m.tbase_kapanis, m.sap_kapanis, c.ayarlar ->> 'tolerans' "
+            "FROM mutabakat m JOIN mutabakat_calismasi c ON c.id = m.calisma_id AND c.durum = 'gecerli' AND c.tarih = %s "
+            "AND c.sirket_id = ANY(%s) JOIN hesap h ON h.id = m.hesap_id", (gun, sirketler)).fetchall()
+        kalem = {h: kalem_mi(sonuc, istisna, satir_tbase_sap_farki(sonuc, ayrinti, tbase, sap, Decimal(tol) if tol else Decimal("0.00")),
+                             payroll_bos_bakiye(sonuc, istisna, tbase, sap))
+                 for h, sonuc, ayrinti, istisna, tbase, sap, tol in satirlar}
         for h in list(devam):
-            if sonuc.get(h, "ok") == "ok":  # o gün OK ya da o gün listede yok: dizi biter
+            if not kalem.get(h, False):  # o gün OK, payroll (T-Base = SAP) ya da o gün listede yok: dizi biter
                 devam.discard(h)
             else:
                 yas[h] = (yas[h][0] + 1, gun)
@@ -95,18 +122,22 @@ def pano(tarih: date | None = None, gun: int = 7, dil: str = "tr", sirketler: li
     if not gecerli:
         raise UygulamaHatasi(404, "calisma_yok", "Henüz geçerli bir karşılaştırma yok")
     secilen = gecerli[0]
-    satirlar = bag.execute(_SONUCLAR, (secilen, idler)).fetchall()
+    satirlar = tbase_sap_ekle(bag.execute(_SONUCLAR, (secilen, idler)).fetchall())
     sayilar = Counter(s[7] for s in satirlar)
     toplam, ok = len(satirlar), sayilar.get("ok", 0)
-    payroll = sum(1 for s in satirlar if payroll_mu(s[7], s[10]))
+    payroll = sum(1 for s in satirlar if payroll_mu(s[7], s[10], tbase_sap_ayri=s[_FARK] is not None, bakiye_bos=s[_BOS] is not None))
     # Yaş için ardışık karşılaştırma günleri: seçilen günden geriye, aralıksız İŞ GÜNÜ zinciri (T-38): hafta sonu ve resmî tatil
     # boşluk sayılmaz; karşılaştırması olmayan bir iş günü zinciri bitirir (o gün OK muydu bilinmez)
     araliksiz = takvim.ardisik_is_gunleri(gecerli, takvim.tatiller(bag))
-    acik = {s[0] for s in satirlar if s[7] != "ok" and not payroll_mu(s[7], s[10])}  # T-147: payroll açık değildir
+    acik = {s[0] for s in satirlar if kalem_mi(s[7], s[10], s[_FARK], s[_BOS])}  # T-147: payroll açık değildir (T-171/T-175: kayıtları tutmayan açıktır)
     yas = _yaslar(bag, araliksiz, acik, idler)
     kalemler = sorted(
         ({"hesap": s[1] or s[2], "iban": s[2], "sirket": s[4], "banka": s[6], "sonuc": s[7], "sebep": neden_metni(s[8], s[9], dil),
-          "yas": yas[s[0]][0], "ilkGun": yas[s[0]][1].isoformat()} for s in satirlar if s[0] in acik),
+          "yas": yas[s[0]][0], "ilkGun": yas[s[0]][1].isoformat(),
+          # T-171: payroll rozeti (PAYROLL, T-Base ≠ SAP ise kırmızı) için — alanlar yalnız gerektiğinde (sözleşme dosyası değişmesin)
+          **({"istisna": True} if s[10] else {}), **({"tbaseSapFarki": duz_yaz(s[_FARK])} if s[_FARK] is not None else {}),
+          **({"bosBakiye": s[_BOS]} if s[_BOS] is not None else {})}
+         for s in satirlar if s[0] in acik),
         key=lambda k: (-int(k["yas"]), str(k["hesap"])))  # type: ignore[call-overload]
     # Eğilim penceresi seçilen güne bağlı değil: en yeni `gun` gün (eski güne gidince yeniler listeden düşmez — GPT S11);
     # seçilen gün pencerede değilse pencere ona kadar kayar

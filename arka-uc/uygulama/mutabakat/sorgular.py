@@ -10,6 +10,7 @@ Farkın izi (T-126): FARK satırına "farkinIzi" eklenir — günün ekstresinin
 
 from __future__ import annotations
 
+from collections.abc import Mapping
 from decimal import Decimal
 
 import psycopg
@@ -19,28 +20,74 @@ from ..aciklama_uyari import eski_kaydi_coz
 from ..para import duz_yaz
 from .fark_izi import HAREKET_SINIRI, IzHareketi, aranan_fark, iz_bul
 from .gun import Gun
+from .karsilastirma import tbase_sap_farki
 
 
 def tutar_metni(tutar: object) -> str | None:
     return None if tutar is None else duz_yaz(tutar)  # type: ignore[arg-type]
 
 
+# T-171: "T-Base ≠ SAP" kararının SQL eşi (karsilastirma.tbase_sap_farki ile aynı: |T-Base − SAP| > ÇALIŞTIRMANIN toleransı; biri boşsa
+# farklı değil). Kayıttaki kapanışlardan kurulur: T-171'den önceki çalıştırmalara da uygulanır. Takma adlar: m = mutabakat,
+# c = mutabakat_calismasi (sorgu ikisini de bağlamalı). Eşlik testi: test_tbase_sap_ekstresiz_api.py test_sql_sayimi_ile_satir_karari_…
+TBASE_SAP_AYRI = ("(m.tbase_kapanis IS NOT NULL AND m.sap_kapanis IS NOT NULL AND "
+                  "abs(m.tbase_kapanis - m.sap_kapanis) > COALESCE(NULLIF(c.ayarlar ->> 'tolerans', '')::numeric, 0))")
+
 # 🔴 T-147 (ürün sahibi 04.10 gece): payroll hesabı — ekstresi gelmemiş, hesap listesinde ay sonu istisnası işaretli — motorun kodu
 # ekstre_yok kalır, ekranda PAYROLL yazar ve İNCELENECEK de AÇIK da sayılmaz (banka bu hesaba ekstre göndermez). Kural tek yerde:
 # ekranın payrollMu'su (arayuz/src/gun/sonuclar.ts) ile aynı; günün özeti, liste, takvim, Bana gelenler ve Pano buradan sayar.
-PAYROLL_KOSULU = "m.sonuc = 'ekstre_yok' AND h.ay_sonu_istisnasi"
+# 🔴 T-171 (05.10.2026): T-Base ≠ SAP olan payroll da "payroll" sayılıyordu (incelenecek 0, gri rozet) — artık sayılmaz, incelenecektir;
+# rozeti yine PAYROLL'dur (payroll_hesabi_mi).
+# T-175 (06.10.2026, ürün sahibi: "önerdiğin gibi"): T-Base ya da SAP'ı BOŞ payroll da payroll sayılmaz — kayıt eksik, incelenecektir.
+# T-174 (aynı karar): kayıtları tutmayan payroll ay sonunda da AÇIKTIR (ay_sonu.acik_hesap_mi — payroll_kayitlari_tutuyor, aynı kural).
+PAYROLL_KOSULU = (f"m.sonuc = 'ekstre_yok' AND h.ay_sonu_istisnasi AND m.tbase_kapanis IS NOT NULL AND m.sap_kapanis IS NOT NULL "
+                  f"AND NOT {TBASE_SAP_AYRI}")
 
 
-def payroll_mu(sonuc: object, istisna: object) -> bool:
-    """Bir sonuç satırı payroll mu (PAYROLL_KOSULU'nun Python'daki aynısı)."""
+def payroll_hesabi_mi(sonuc: object, istisna: object) -> bool:
+    """Payroll HESABI (rozet PAYROLL): ekstre yok + listede işaretli — T-Base ≠ SAP olsa da (arayuz payrollHesabiMi)."""
     return sonuc == "ekstre_yok" and bool(istisna)
+
+
+def payroll_mu(sonuc: object, istisna: object, *, tbase_sap_ayri: bool, bakiye_bos: bool) -> bool:
+    """Bir sonuç satırı sayımda payroll mu (PAYROLL_KOSULU'nun Python'daki aynısı): payroll hesabı VE kayıtları tutuyor — T-Base ≠ SAP
+    değil (T-171) VE T-Base ile SAP'ın ikisi de dolu (T-175). Bayraklar adla verilir (varsayılanı yok): unutan çağıran kayıtları tutmayan
+    payroll'u sessizce "payroll" saymasın."""
+    return payroll_hesabi_mi(sonuc, istisna) and not tbase_sap_ayri and not bakiye_bos
+
+
+def payroll_kayitlari_tutuyor(tbase: Decimal | None, sap: Decimal | None, tolerans: Decimal) -> bool:
+    """T-174 / T-175: payroll hesabının kayıtları tutuyor mu — T-Base ile SAP'ın ikisi de var ve farkları çalıştırmanın toleransının
+    içinde (karsilastirma.tbase_sap_farki). Tutmuyorsa (farklı ya da biri boş) payroll günde incelenecek, ay sonunda açıktır
+    (ay_sonu.acik_hesap_mi). SQL eşi: PAYROLL_KOSULU'nun T-Base / SAP koşulları."""
+    return tbase is not None and sap is not None and tbase_sap_farki(tbase, sap, tolerans) is None
+
+
+def payroll_bos_bakiye(sonuc: object, istisna: object, tbase: object, sap: object) -> list[str] | None:
+    """T-175: payroll hesabında (payroll_hesabi_mi) T-Base ya da SAP boşsa boş taraflar, motorun "bakiye boş" sırasıyla ("sap",
+    "tbase"); payroll değilse ya da ikisi de doluysa None. Kayıttaki kapanışlardan kurulur: T-175'ten önceki çalıştırmalara da uygulanır.
+    Bilinen sınır (satir_tbase_sap_farki ile aynı): iki T-Base satırlı hesapta kayıttaki kapanış ilk satırdandır."""
+    if not payroll_hesabi_mi(sonuc, istisna):
+        return None
+    bos = [ad for ad, deger in (("sap", sap), ("tbase", tbase)) if deger is None]
+    return bos or None
+
+
+def satir_tbase_sap_farki(sonuc: object, ayrinti: object, tbase: Decimal | None, sap: Decimal | None, tolerans: Decimal) -> Decimal | None:
+    """T-171: bankayla karşılaştırılamayan satırda (OK ve FARK dışı) T-Base − SAP, toleransı aşıyorsa (karsilastirma.tbase_sap_farki);
+    öteki satırlarda ve mükerrer raporda (hangi T-Base satırı bilinmez) None. Kayıttaki kapanışlardan ve çalıştırmanın toleransından
+    kurulur — T-171'den önceki çalıştırmalarda da çalışır (motorun yeni yazdığı fark_tbase_sap'a bakmaz). Bilinen sınır: iki T-Base
+    satırlı ekstresiz hesapta kayıttaki kapanış ilk satırdandır (motor o satıra fark yazmaz; burada ilk satırla karar verilir)."""
+    if sonuc in ("ok", "fark") or (isinstance(ayrinti, Mapping) and ayrinti.get("kod") == "mukerrer_rapor"):
+        return None
+    return tbase_sap_farki(tbase, sap, tolerans)
 
 
 def calisma_sayilari(bag: psycopg.Connection, calisma: int) -> tuple[dict[str, int], int]:
     """Çalıştırmanın sonuç koduna göre HAM sayıları (motorun kodu) ve payroll sayısı (sayilar['ekstre_yok']'un içindedir)."""
     sayilar = dict(bag.execute("SELECT sonuc, count(*) FROM mutabakat WHERE calisma_id = %s GROUP BY sonuc", (calisma,)).fetchall())
-    payroll = bag.execute(f"SELECT count(*) FROM mutabakat m JOIN hesap h ON h.id = m.hesap_id WHERE m.calisma_id = %s AND {PAYROLL_KOSULU}",
-                          (calisma,)).fetchone()[0]
+    payroll = bag.execute(f"SELECT count(*) FROM mutabakat m JOIN hesap h ON h.id = m.hesap_id JOIN mutabakat_calismasi c ON c.id = m.calisma_id "
+                          f"WHERE m.calisma_id = %s AND {PAYROLL_KOSULU}", (calisma,)).fetchone()[0]
     return sayilar, int(payroll)
 
 
@@ -76,13 +123,14 @@ def neden_metni(sebep: str, ayrinti: dict[str, object], dil: str) -> str:
     return sebep if dil == "tr" or not ayrinti.get("kod") else metin(ayrinti, dil)
 
 
-# notlu OK nedenleri → kısa not kodu (aciklama.py); zincir kesik 04.10.2026
-_NOTLAR = {"ok_dogrulanamadi": "not_dogrulanamadi", "ok_ilk_gun": "not_ilk_gun", "ok_zincir_kesik": "not_zincir_kesik"}
+# notlu OK nedenleri → kısa not kodu (aciklama.py); zincir kesik 04.10.2026, hafta sonu / tatil arası T-172 (05.10.2026)
+_NOTLAR = {"ok_dogrulanamadi": "not_dogrulanamadi", "ok_ilk_gun": "not_ilk_gun", "ok_zincir_kesik": "not_zincir_kesik",
+           "ok_hafta_sonu": "not_hafta_sonu"}
 
 
 def not_metni(ayrinti: dict[str, object], dil: str) -> str | None:
-    """Notlu OK'ın kısa notu (T-119): üç tutar eşit ama zincir kesikse, ekstre zinciri doğrulanamadıysa ya da ilk günse OK rozetinin
-    altında görünür; öteki sonuçlarda None (neden zaten görünür)."""
+    """Notlu OK'ın kısa notu (T-119): üç tutar eşit ama zincir kesikse, hafta sonu / tatil arasında açılış önceki kapanışı tutmuyorsa
+    (T-172), ekstre zinciri doğrulanamadıysa ya da ilk günse OK rozetinin altında görünür; öteki sonuçlarda None (neden zaten görünür)."""
     kod = _NOTLAR.get(str(ayrinti.get("kod") or ""))
     return metin({"kod": kod, "degerler": ayrinti.get("degerler") or {}}, dil) if kod else None
 
@@ -119,7 +167,11 @@ def sonuc_satirlari(bag: psycopg.Connection, calisma: int, dil: str = "tr") -> l
     (dökümün Begin Amount'ları, düz metin; düz düzende ya da boş hücrede None), postaGondericisi (hesap listesindeki ekstre
     göndericisi — "Mail ile talep ediliyor: <gönderici>" satırı; yoksa ""), standartBankaYazisi (hesap listesinde bu hesap için
     sabitlenen "Banka" yazısı — Tuğçe'nin hep yazdığı metin, göç 0026; rapor doluysa onu olduğu gibi yazar; yoksa "").
-    "farkinIzi" (T-126): FARK satırında farkı açıklayan hareket(ler) ve dildeki cümle (farkin_izi); öteki satırlarda None."""
+    "farkinIzi" (T-126): FARK satırında farkı açıklayan hareket(ler) ve dildeki cümle (farkin_izi); öteki satırlarda None.
+    "tbaseSapFarki" (T-171): bankayla karşılaştırılamayan satırda T-Base ≠ SAP ise T-Base − SAP (düz metin; satir_tbase_sap_farki) — alan
+    YALNIZ o durumda vardır (öteki satırlarda hiç yok: ekranın eski cevapla davranışı ve sözleşme dosyaları değişmez).
+    "bosBakiye" (T-175): payroll hesabında T-Base ya da SAP boşsa boş taraflar (["sap"], ["tbase"] ya da ikisi; payroll_bos_bakiye) —
+    alan yine YALNIZ o durumda vardır."""
     dil = dil_sec(dil)
     tolerans = calismanin_toleransi(bag, calisma)
     satirlar = bag.execute(
@@ -135,7 +187,11 @@ def sonuc_satirlari(bag: psycopg.Connection, calisma: int, dil: str = "tr") -> l
     sonuc = []
     for (ad, iban, pb, durum, sap, tbase, banka, f1, f2, f3, tutmayan, sebep, ayrinti, rapor_satiri, ekstre_dosyasi, hucre, banka_adi, sube,
          sap_no, konu, istisna, banka_metni, tbase_acilis, sap_acilis, gonderici, banka_yazisi, ekstre_id) in satirlar:
+        tbase_sap = satir_tbase_sap_farki(durum, ayrinti, tbase, sap, tolerans)  # T-171: çalıştırmanın toleransıyla
+        bos = payroll_bos_bakiye(durum, istisna, tbase, sap)  # T-175
         sonuc.append({
+            **({"tbaseSapFarki": duz_yaz(tbase_sap)} if tbase_sap is not None else {}),
+            **({"bosBakiye": bos} if bos else {}),
             "hesap": {"ad": ad or iban, "iban": iban, "paraBirimi": pb, "banka": banka_adi}, "sonuc": durum,
             "istisna": bool(istisna),  # T-114: listede ay sonu istisnası işaretli hesap (payroll); ekran "ekstre yok"u gri "beklenmez" gösterir
             "sap": tutar_metni(sap), "tbase": tutar_metni(tbase), "banka": tutar_metni(banka),

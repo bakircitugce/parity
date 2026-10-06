@@ -153,7 +153,9 @@ def _belge_denetimi(satir: VadeliSatiri, gunluk: HesapSonucu) -> GunBelgesi | Va
     if belge is None:
         if gunluk.sonuc == "ekstre_yok":
             return _sonuc(satir, gunluk.hesap, "ekstre_yok", "vadeli_ekstre_yok", {})
-        return _sonuc(satir, gunluk.hesap, "ekstre_guvenilmez", "vadeli_ekstre_guvenilmez", {"gunluk": dict(gunluk.ayrinti)})
+        # T-171 incelemesi: günlük nedenin eki (T-Base ile SAP farklı) gömülmez — vadeli tablosunun kendi farkı var, karışmasın
+        gunluk_nedeni = {a: d for a, d in gunluk.ayrinti.items() if a != "ek"}
+        return _sonuc(satir, gunluk.hesap, "ekstre_guvenilmez", "vadeli_ekstre_guvenilmez", {"gunluk": gunluk_nedeni})
     birimler: dict[str, object] = {"satir": satir.para_birimi, "hesap": gunluk.hesap.para_birimi, "ekstre": belge.ekstre.para_birimi}
     if len(set(birimler.values())) > 1:
         return _sonuc(satir, gunluk.hesap, "incelenmeli", "vadeli_para_birimi_farkli", birimler, belge)

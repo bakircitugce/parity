@@ -3,13 +3,15 @@ Karşılaştırma motoru (T-15) — her hesap için SAP, T-Base ve banka kapanı
 
 Sonuç önceliği (bir hesapta ilk tutan kural; testler/ornekler/README.md):
   1 raporda_yok · 2 yanlis_gun / ekstre_yok · 3 mukerrer_belge · 4 okunamadi · 5 bakiye_bos · 6 para_birimi_farkli ·
-  7 fark · 8 ok (notlu: ilk gün T-65 · zincir kesik 04.10 · ekstre zinciri doğrulanamadı T-119) · 9 ok
+  7 fark · 8 ok (notlu: ilk gün T-65 · zincir kesik 04.10 · hafta sonu arası T-172 · ekstre zinciri doğrulanamadı T-119) · 9 ok
 - İlk gün istisnası (T-65, ürün sahibi 28.09.2026): tutarlar eşit, belge kendi içinde tuttu ve doğrulamanın tek yapılamayan denetimi
   "önceki ekstre sistemde yok" ise sonuç OK, nedeni `ok_ilk_gun` (notlu).
 - Zincir kesik (ürün sahibi onayı 04.10.2026): tutarlar eşit, belge kendi içinde tuttu ve tek yapılamayan denetim süreklilik — önceki ekstre
   bir önceki iş gününün değil (dogrulama.py) — ise sonuç OK, nedeni `ok_zincir_kesik` (denetim nedende; not: "zincir kesik: …").
   Tutarlar eşit değilse olağan FARK: zincirin kesik olması farkı ne açıklar ne örter. 🔴 Eylül toplu koşusu: bu hesaplar "ekstre
   kendi içinde tutmuyor" diye OKUNAMADI görünüyordu.
+- Hafta sonu / tatil arası (T-172, ürün sahibi onayı 05.10.2026): önceki ekstreyle arada iş günü yok ama takvim günü var ve açılış önceki
+  kapanışı tutmuyor (o günlerin hareketi) — tutarlar eşitse OK, nedeni `ok_hafta_sonu` (not: iki tutar ve aradaki fark); değilse olağan FARK.
 - Zincir doğrulanamadı (T-119, Tuğçe 02.10: "doğrulanmadı kısmını çıkarabiliriz, kafa karışıklığı olmasın"; ürün sahibi 03.10: OK + küçük not):
   üç tutar eşit ama ekstre zinciri başka bir nedenle doğrulanamadıysa (önceki gün belirsiz, açılış yok, başka para birimi, iki sorun…)
   sonuç OK, nedeni `ok_dogrulanamadi` (notlu: denetimler nedende durur, ekranda küçük not, geniş Excel'de tam cümle). DOĞRULANAMADI
@@ -18,6 +20,17 @@ Sonuç önceliği (bir hesapta ilk tutan kural; testler/ornekler/README.md):
 - Fark kaynağı: `tutmayan` hangi tarafın ayrıldığını söyler (banka: SAP = T-Base ≠ banka · tbase · sap · hepsi);
   üç ikilinin farkı ayrıca tutulur (banka − SAP, banka − T-Base, T-Base − SAP).
 - Güvenilmeyen banka kapanışı (okunamadı, mükerrer, yanlış gün) sonuçta gösterilmez; boş kalır.
+- Bankayla karşılaştırılamayan satırda T-Base − SAP (T-171, ürün sahibi onayı 05.10.2026): ekstre yok (payroll dahil), yanlış gün,
+  mükerrer ekstre, okunamadı ve para birimi farklı satırlarında T-Base ile SAP tek rapor satırından ikisi de varsa T-Base − SAP farkı
+  yazılır (banka farkları boş); toleransı aşıyorsa nedenin sonuna "T-Base ile SAP farklı: …" eklenir (ek). Mükerrer raporda ve iki T-Base
+  satırlı ekstresiz hesapta yazılmaz (hangi satır bilinmez). Bilinen sınır (bilerek, gerçek veride görülmedi): T-Base satırının para
+  birimi hesap listesindekinden farklıysa fark o satırın para birimindedir ama hesabın para birimiyle gösterilir ve Pano'da onunla
+  toplanır (hesap listesi ile T-Base çelişiyorsa ekstre gelen günde PARA BİRİMİ FARKLI zaten görünür). Karar tek yerde: tbase_sap_farki (sonuç satırı ve SQL eşi de onu izler —
+  sorgular.py). 🔴 Yeni 7 gün denemesi (05.10): 09.03 ve 02.10'da payroll ve ekstresi gelmeyen hesaplarda T-Base ≠ SAP hiçbir yerde
+  görünmüyordu; Tuğçe'nin Excel'i S sütunuyla yakalıyordu.
+- Ekstresi gelmeyen hesapta T-Base ya da SAP boşsa (T-175, ürün sahibi 06.10.2026): tek rapor satırında nedenin sonuna "raporda SAP End
+  boş (sıfır sayılmaz)" eklenir (ek; motor payroll'u bilmez — her ekstre yok satırına). Payroll'da bu satır incelenecek ve ay sonunda
+  açıktır (sorgular.payroll_mu, ay_sonu.acik_hesap_mi).
 - Tarih bazı ayarı çalıştırmayla birlikte kaydedilir; v1'de kapanışlar belgelerden olduğu gibi alınır.
 - Neden kod ve değerle de tutulur (`ayrinti`); Türkçe cümle `sebep`, başka dildeki cümle aciklama.py'de aynı değerlerden kurulur.
 Saf modüldür: veritabanına dokunmaz; aynı girdiyle hep aynı sonucu verir.
@@ -65,16 +78,38 @@ class GunSonucu:
         return dict(Counter(s.sonuc for s in self.sonuclar))
 
 
+def tbase_sap_farki(tbase: Decimal | None, sap: Decimal | None, tolerans: Decimal) -> Decimal | None:
+    """T-171: T-Base − SAP — ikisi de varsa ve fark toleransı AŞIYORSA (motorun `esit` kuralının T-Base / SAP ikilisi: |a − b| ≤ tolerans
+    eşittir); eşitse ya da biri boşsa None. "T-Base ≠ SAP mi?" kararı tek yerde: motor (aşağıda), sonuç satırı
+    (sorgular.satir_tbase_sap_farki) ve SQL eşi (sorgular.TBASE_SAP_AYRI; eşlik testi test_tbase_sap_ekstresiz_api.py
+    test_sql_sayimi_ile_satir_karari_…) bunu izler."""
+    if tbase is None or sap is None:
+        return None
+    fark = tbase - sap
+    return fark if abs(fark) > tolerans else None
+
+
 def _sonuc(k: HesapKapsami, sonuc: str, neden: tuple[str, dict[str, object]], rapor: RaporSatiri | None = None,
-           belge: GunBelgesi | None = None, tutmayan: str = "", farklar: tuple[Decimal | None, ...] = (None, None, None)) -> HesapSonucu:
-    """`neden`: (açıklama kodu, değerleri) — Türkçe cümle buradan kurulur, kod ve değerler `ayrinti`da saklanır."""
+           belge: GunBelgesi | None = None, tutmayan: str = "", farklar: tuple[Decimal | None, ...] = (None, None, None),
+           tbase_sap: Decimal | None = None, ek: dict[str, object] | None = None) -> HesapSonucu:
+    """`neden`: (açıklama kodu, değerleri) — Türkçe cümle buradan kurulur, kod ve değerler `ayrinti`da saklanır. `tbase_sap` (T-171):
+    bankayla karşılaştırılamayan satırda toleransı aşan T-Base − SAP — nedenin sonuna eklenir (ek). `ek`: nedene eklenecek bir denetim
+    cümlesi (kod + değerler; T-172: hafta sonu arasından çıkan FARK)."""
     kod, degerler = neden
     banka = belge.ekstre.kapanis if belge else None
     ayrinti: dict[str, object] = {"kod": kod, "degerler": degerler}
+    ekler: list[dict[str, object]] = [ek] if ek else []
+    if tbase_sap is not None:  # T-171: kayıtlar arasında fark — ekstre gelmese de görünür (sessiz değil)
+        ekler.append({"kod": "tbase_sap_farkli", "degerler": {"tbase_sap": duz_yaz(tbase_sap)}})
     if belge is not None and belge.ekstre.bakiye_kaynagi in ("onceki_gun", "sifir"):
         # T-118: bankanın bakiyesi ekstreden değil, hareketsiz gün kuralından — OK'ta da farkta da görünür (sessiz değil)
         tarih = belge.ekstre.bakiye_kaynagi_tarihi
-        ayrinti["ek"] = {"kod": f"bakiye_kaynagi_{belge.ekstre.bakiye_kaynagi}", "degerler": {"tarih": tarih.isoformat()} if tarih else {}}
+        ekler.append({"kod": f"bakiye_kaynagi_{belge.ekstre.bakiye_kaynagi}", "degerler": {"tarih": tarih.isoformat()} if tarih else {}})
+    zincir: dict[str, object] | None = None
+    for ek in reversed(ekler):  # iki ek birlikte gerekebilir (para birimi farklı + hareketsiz gün): iç içe, sırayla yazılır (aciklama.metin)
+        zincir = {**ek, "ek": zincir} if zincir else ek
+    if zincir:
+        ayrinti["ek"] = zincir
     return HesapSonucu(k.hesap, sonuc, rapor.sap if rapor else None, rapor.tbase if rapor else None, banka, *farklar, tutmayan,
                        metin(ayrinti, "tr"), rapor, belge, ayrinti)
 
@@ -110,36 +145,48 @@ def hesap_karsilastir(k: HesapKapsami, tolerans: Decimal) -> HesapSonucu:
         guvenilir = tek_belge if tek_belge and tek_belge.dogrulama.sonuc != "okunamadi" else None
         return _sonuc(k, "raporda_yok", ("raporda_yok", {}), belge=guvenilir)
     rapor = k.rapor_satirlari[0]
+    # T-171: bankayla karşılaştırılamayan dallarda T-Base − SAP (tek rapor satırı ve iki değer de varsa; mükerrer raporda hangi satır bilinmez)
+    tek_rapor = len(k.rapor_satirlari) == 1 and rapor.sap is not None and rapor.tbase is not None
+    ekstresiz = (None, None, rapor.tbase - rapor.sap) if tek_rapor else (None, None, None)  # type: ignore[operator]
+    ayri = tbase_sap_farki(rapor.tbase, rapor.sap, tolerans) if tek_rapor else None
     if not k.o_gun:
         if k.baska_gun:
             tarihler = sorted({b.ekstre.tarih.isoformat() for b in k.baska_gun})
-            return _sonuc(k, "yanlis_gun", ("yanlis_gun", {"tarihler": tarihler}), rapor)
-        return _sonuc(k, "ekstre_yok", ("ekstre_yok", {}), rapor)
+            return _sonuc(k, "yanlis_gun", ("yanlis_gun", {"tarihler": tarihler}), rapor, farklar=ekstresiz, tbase_sap=ayri)
+        # T-175: tek rapor satırında T-Base ya da SAP boşsa nedende söylenir ("raporda SAP End boş") — payroll'da bu satır incelenecek
+        bos = [ad for ad, deger in (("sap", rapor.sap), ("tbase", rapor.tbase)) if deger is None] if len(k.rapor_satirlari) == 1 else []
+        return _sonuc(k, "ekstre_yok", ("ekstre_yok", {}), rapor, farklar=ekstresiz, tbase_sap=ayri,
+                      ek={"kod": "bakiye_bos", "degerler": {"bos": bos}} if bos else None)
     if len(k.rapor_satirlari) > 1:
         return _sonuc(k, "mukerrer_belge", ("mukerrer_rapor", {}), rapor)
     if len(k.o_gun) > 1 and not ayni_kapanis(k.o_gun):
         kapanislar = [duz_yaz(b.ekstre.kapanis) for b in k.o_gun]
-        return _sonuc(k, "mukerrer_belge", ("mukerrer_ekstre", {"adet": len(k.o_gun), "kapanislar": kapanislar}), rapor)
+        neden = ("mukerrer_ekstre", {"adet": len(k.o_gun), "kapanislar": kapanislar})
+        return _sonuc(k, "mukerrer_belge", neden, rapor, farklar=ekstresiz, tbase_sap=ayri)
     belge = en_iyi_belge(k.o_gun)  # tek belge ya da aynı kapanışı söyleyen kopyalar (Ziraat PDF + Excel eki, T-52): en iyi doğrulanmışı esas
     if belge.dogrulama.sonuc == "okunamadi":
-        return _sonuc(k, "okunamadi", ("okunamadi", {"denetimler": belge.dogrulama.ayrinti()}), rapor)
+        return _sonuc(k, "okunamadi", ("okunamadi", {"denetimler": belge.dogrulama.ayrinti()}), rapor, farklar=ekstresiz, tbase_sap=ayri)
     if rapor.sap is None or rapor.tbase is None:
         bos = [ad for ad, deger in (("sap", rapor.sap), ("tbase", rapor.tbase)) if deger is None]
         return _sonuc(k, "bakiye_bos", ("bakiye_bos", {"bos": bos}), rapor, belge)
     birimler = (k.hesap.para_birimi, rapor.para_birimi, belge.ekstre.para_birimi)
     if len(set(birimler)) > 1:
         neden = ("para_birimi_farkli", {"hesap": birimler[0], "rapor": birimler[1], "ekstre": birimler[2]})
-        return _sonuc(k, "para_birimi_farkli", neden, rapor, belge)
+        return _sonuc(k, "para_birimi_farkli", neden, rapor, belge, farklar=ekstresiz, tbase_sap=ayri)
     sap, tbase, banka = rapor.sap, rapor.tbase, belge.ekstre.kapanis
     farklar = (banka - sap, banka - tbase, tbase - sap)
     esit = lambda a, b: abs(a - b) <= tolerans  # noqa: E731
     if not (esit(sap, tbase) and esit(sap, banka) and esit(tbase, banka)):
         neden = ("fark", {"banka_sap": duz_yaz(farklar[0]), "banka_tbase": duz_yaz(farklar[1]), "tbase_sap": duz_yaz(farklar[2])})
-        return _sonuc(k, "fark", neden, rapor, belge, _tutmayan(sap, tbase, banka, esit), farklar)
+        # T-172 incelemesi: fark hafta sonu / tatil arasındaki hareketten olabilir — denetimin cümlesi (iki tutar, aradaki fark) nedende kalsın
+        hafta_sonu = belge.dogrulama.ayrinti()[0] if belge.dogrulama.yalniz_hafta_sonu() else None
+        return _sonuc(k, "fark", neden, rapor, belge, _tutmayan(sap, tbase, banka, esit), farklar, ek=hafta_sonu)
     if belge.dogrulama.yalniz_ilk_gun():  # T-65: sistemdeki ilk belge; tutarlar eşit ve belge kendi içinde tuttu → notlu OK
         return _sonuc(k, "ok", ("ok_ilk_gun", {}), rapor, belge, farklar=farklar)
     if belge.dogrulama.yalniz_zincir_kesik():  # 04.10: önceki ekstre bir önceki iş gününün değil; tutarlar eşit, belge tuttu → notlu OK
         return _sonuc(k, "ok", ("ok_zincir_kesik", {"denetimler": belge.dogrulama.ayrinti()}), rapor, belge, farklar=farklar)
+    if belge.dogrulama.yalniz_hafta_sonu():  # T-172: hafta sonu / tatil arasında açılış önceki kapanışı tutmuyor; tutarlar eşit → notlu OK
+        return _sonuc(k, "ok", ("ok_hafta_sonu", {"denetimler": belge.dogrulama.ayrinti()}), rapor, belge, farklar=farklar)
     if belge.dogrulama.sonuc == "dogrulanamadi":  # T-119: notlu OK (eskiden DOĞRULANAMADI); denetimler nedende
         return _sonuc(k, "ok", ("ok_dogrulanamadi", {"denetimler": belge.dogrulama.ayrinti()}), rapor, belge, farklar=farklar)
     return _sonuc(k, "ok", ("ok", {}), rapor, belge, farklar=farklar)

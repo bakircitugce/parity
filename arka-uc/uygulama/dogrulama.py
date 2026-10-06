@@ -13,6 +13,13 @@ Ekstre doğrulaması (T-13) — okunan belgenin kendi içinde ve bir önceki bel
                      üretilmez — eski kayıtlarda cümlesi durur. 🔴 Eylül toplu koşusu (04.10): bir gün ekstre gelmeyince ya da gün
                      yüklenmeyince ertesi günün ekstresi "kendi içinde tutmuyor" diye OKUNAMADI görünüyordu (Akbank, Garanti TL, İş
                      Bankası, QNB, VakıfBank; günlerce).
+                     Arada iş günü yok ama takvim günü varsa (hafta sonu, tatil, Cumartesi ay sonundan sonraki Pazar) ve açılış önceki
+                     kapanışı TUTMUYORSA denetim yapılamaz (`sureklilik_hafta_sonu`: önceki tarih ve kapanış, bugünkü açılış, aradaki
+                     fark — T-172, ürün sahibi onayı 05.10.2026): banka o günlerde de hareket işleyebilir, hareketleri bu belgede yoktur;
+                     tutmazlık belgenin tutarsızlığı değildir. Tutuyorsa düz "tuttu" (not yok). Ardışık günlerde (Salı → Çarşamba,
+                     Cuma → Cumartesi ay sonu) tutmazlık yine OKUNAMADI. 🔴 Yeni 7 gün denemesi (05.10): İş Bankası TL hafta sonu da
+                     hareket görüyor; Cuma'nın son bakiyesi ≠ Pazartesi açılışı (26.06 → 29.06), 02.03'te iki hesap (28.02 Cumartesi ay
+                     sonu dökümü → Pazar hareketi) "kendi içinde tutmuyor" diye OKUNAMADI görünüyordu.
                      Önceki ekstre başka para birimindeyse denenemez (sayıların eşitliği kanıt değildir — GPT S4).
 3. banka toplamları  bankanın belgeye yazdığı borç/alacak toplamları = hareketlerin toplamları (varsa; zorunlu değil).
 
@@ -24,7 +31,12 @@ yalnız "önceki ekstre sistemde yok" yüzündense — karşılaştırma motoru 
 (`yalniz_ilk_gun`). Önceki günün kapanışı BELİRSİZSE (o gün için farklı kapanışlı birden çok belge, `OncekiBelirsiz`)
 bu "ilk gün" değildir: süreklilik yine yapılamaz ama hesap DOĞRULANAMADI kalır; dünkü çatışma çözülünce düzelir.
 Zincir kesik de aynı biçimde ayrılır (`yalniz_zincir_kesik`, 04.10.2026): belge kendi içinde tuttu ve tek eksik zincirin kesik olması —
-motor tutarları eşit hesabı notlu OK sayar (not: zincir kesik …), değilse olağan FARK.
+motor tutarları eşit hesabı notlu OK sayar (not: zincir kesik …), değilse olağan FARK. Hafta sonu / tatil arası da öyle (`yalniz_hafta_sonu`,
+T-172): not iki tutarı ve aradaki farkı söyler — hareketsiz gün kuralının (T-118) yer tutucu bakiyesinde değil (o bakiyenin tek denetimi
+süreklilik; tutmazlık OKUNAMADI kalır). Kalan risk (bilerek): açılışı ilk hareketten türeten okuyucuda (İş Bankası, Garanti,
+Denizbank, VakıfBank …) ilk hareketin yanlış okunması yalnız süreklilikle yakalanıyordu; böyle bir hata Pazartesi ya da bayram ertesi
+not olur — kapanış düzeyinde sonuç yine doğrudur (üç kapanış eşitse OK, değilse FARK), not iki tutarı açıkça yazar. Vadeli
+eşleştirme de (yatirim._belge_denetimi) böyle bir belgeye artık güvenir (T-172'den önce OKUNAMADI → "ekstre güvenilmez" idi).
 Toplamlar iki bağımsız yoldan hesaplanır (para.topla).
 Açıklama kod ve değerle tutulur; cümle aciklama.py'de iki dilde kurulur (Türkçesi `aciklama` alanında da durur).
 """
@@ -99,6 +111,11 @@ class Dogrulama:
         04.10.2026)? İlk gün, açılışı olmayan belge, başka para birimi, belirsiz önceki gün ya da ikinci bir sorun: hayır."""
         return self._yalniz_sureklilik("sureklilik_zincir_kesik")
 
+    def yalniz_hafta_sonu(self) -> bool:
+        """DOĞRULANAMADI'nın tek nedeni hafta sonu / tatil arasında açılışın önceki kapanışı tutmaması mı (arada iş günü yok, takvim günü
+        var; belge kendi içinde tuttu — T-172, 05.10.2026)? Ardışık gün, zincir kesik, ilk gün ya da ikinci bir sorun: hayır."""
+        return self._yalniz_sureklilik("sureklilik_hafta_sonu")
+
 
 def _d(ad: str, durum: str, kod: str, **degerler: object) -> Denetim:
     return Denetim(ad, durum, yaz(kod, degerler, "tr"), kod, degerler)
@@ -138,6 +155,12 @@ def _sureklilik(e: Ekstre, onceki: OncekiEkstre | None, tatiller: Iterable[date]
     degerler = {"onceki_tarih": onceki_tarih.isoformat(), "onceki_kapanis": duz_yaz(onceki_kapanis)}
     if e.acilis == onceki_kapanis:
         return _d("sureklilik", "tuttu", "sureklilik_tuttu", **degerler)
+    # T-172: arada takvim günü var, iş günü yok (yukarıda zincir kesik değil) — o günlerin hareketi olabilir. Hareketsiz gün kuralının
+    # (T-118) yer tutucu bakiyesinde değil: o bakiyeyi yalnız süreklilik denetler (kural önceki kapanışı veritabanından, süreklilik
+    # günün dosyalarından da alır; ikisi ayrışıyorsa belge tutarsızdır — T-172 ikinci tur incelemesi).
+    if (basi - onceki_tarih).days > 1 and e.bakiye_kaynagi not in ("onceki_gun", "sifir"):
+        return _d("sureklilik", "yapilamadi", "sureklilik_hafta_sonu", **degerler, acilis_tarihi=basi.isoformat(),
+                  acilis=duz_yaz(e.acilis), aradaki_fark=duz_yaz(e.acilis - onceki_kapanis))
     return _d("sureklilik", "tutmadi", "sureklilik_tutmadi", **degerler, acilis=duz_yaz(e.acilis))
 
 
