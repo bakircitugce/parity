@@ -13,7 +13,7 @@ girer. Gün için geçerli çalıştırma yoksa 404 calisma_yok. Dosya adı: mut
 Marka (T-57): logo ve renkler MARKA_KLASORU'ndan (logo.png, marka.json) her indirmede okunur — günün raporu, kanıt paketi ve
 pano raporu; marka dosyası değişirse rapor baytları da değişir (aynı marka + aynı çalıştırma → aynı dosya).
 Standart Excel (T-116): Tuğçe'nin günlük dosyasının düzeni — Daily Transactions, Investment, Loan ve FX sayfaları, T-Base sütunları
-ve kontrol formülleri; günün ekstreleri ve banka e-postaları tablonun altında simge olarak gömülü (veri.gomulecek_dosyalar); dil
+ve kontrol formülleri; karşılaştırmada kullanılan ekstreler ve banka e-postaları tablonun altında simge olarak gömülü (veri.gomulecek_dosyalar, T-176); dil
 parametresi yok (düzen T-Base'in diliyle). Dosya adı onun alışkanlığıyla "25092026 PMPS Daily Bank Reconcilation.xlsx" ("Reconcilation"
 yazımı bilerek: kendi dosyasındaki gibi). Investment / Loan / FX'teki "Attachment File" köprüsü ayar STANDART_ARSIV_BAGLANTISI'ndan
 (kurumun ağ arşiv klasörü; boşsa köprü yok). Denetim kaydında iki Excel de "rapor_indirildi" eylemidir; ayrıntıdaki `bicim` ayırır:
@@ -144,12 +144,12 @@ def rapor(istek: Request, dil: str = "tr", calisma: int | None = None, gun: Gun 
 @yonlendirici.get("/api/gunler/{tarih}/standart.xlsx")
 def standart(istek: Request, calisma: int | None = None, gun: Gun = Depends(gunu_coz), kullanici: Kullanici = Depends(gecerli_kullanici),
              bag: psycopg.Connection = Depends(baglanti)) -> Response:
-    """Günün standart Excel'i (T-116): kurumun alışılmış düzeni, aynı çalıştırmanın sonuçlarıyla; günün ekstreleri ve banka e-postaları
-    gömülü; "Attachment File" köprüsü ayardan. Dil parametresi yok (düzen T-Base'in diliyle). Dosya adı Tuğçe'nin alışkanlığıyla.
+    """Günün standart Excel'i (T-116): kurumun alışılmış düzeni, aynı çalıştırmanın sonuçlarıyla; karşılaştırmada kullanılan ekstreler
+    ve banka e-postaları gömülü (T-176: başka şirketin ekstresi, seçilmeyen kopya girmez); "Attachment File" köprüsü ayardan. Dil parametresi yok (düzen T-Base'in diliyle). Dosya adı Tuğçe'nin alışkanlığıyla.
     `calisma` (T-106): o kapanmış çalıştırmanın standart Excel'i, o çalıştırmanın belgeleri gömülü."""
     kapanis = _kapanis(bag, gun, calisma)
     veri = _veri(istek, bag, gun, kapanis=kapanis)
-    icerik = standart_olustur(veri, gomulecek_dosyalar(bag, gun, _dosya_idleri(veri, kapanis)),
+    icerik = standart_olustur(veri, gomulecek_dosyalar(bag, int(veri.calisma["id"])),
                               arsiv_baglantisi=istek.app.state.ayarlar.standart_arsiv_baglantisi)
     denetim.yaz(bag, "rapor_indirildi", kullanici_id=kullanici.id, kullanici_adi=kullanici.kullanici_adi, nesne=f"calisma:{veri.calisma['id']}",
                 ayrinti={**gun.denetim(), "bicim": "standart", "ozet": hashlib.sha256(icerik).hexdigest(), **_istenen(kapanis)},

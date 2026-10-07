@@ -13,11 +13,12 @@ aynı kanıt" bozuluyordu). Bu yüzden rapor kullanıcı adına dönmüştü; ka
 İşlem mutabakatı (T-42; ISLEM_MUTABAKATI, varsayılan kapalı): açıkken `islemler` ekranın sonuç gövdesindeki "islemler" ile AYNI
 sorgudan dolar (mutabakat/islem_sorgular.gun_islemleri — vadeli / kredi / döviz; yapı o dosyada ve ortak sözleşmede); kapalıyken None ve
 rapor bugünküyle bayt bayt aynıdır (rapor/islem_sayfalari.py hiçbir sayfa eklemez).
-Standart Excel'e (T-116) gömülecek belgeler `gomulecek_dosyalar`: günün ekstreleri ve banka e-postaları (Tuğçe de bunları gömüyor);
-T-Base raporu, vadeli listesi ve tanınmayan dosya gömülmez.
+Standart Excel'e (T-116) gömülecek belgeler `gomulecek_dosyalar`: çalıştırmanın karşılaştırmada kullandığı ekstreler ve onları getiren
+banka e-postaları (T-176; Tuğçe de bunları gömüyor); başka şirketin ekstresi, seçilmeyen kopya, T-Base raporu, vadeli listesi ve
+tanınmayan dosya gömülmez.
 Eski kapanış (T-106, ?calisma=N; mutabakat/kapanislar.Kapanis): rapor o çalıştırmanın kendi sonuçlarından ve o çalıştırmanın kullandığı
 dosyalardan kurulur — bugünkü günün dosyalarından değil. Güne bağlı parçalar (teyit, seçimler, dosyalar, beyanlar) yeniden açılmışsa kapanış
-anının görüntüsünden; dosya listesi ve gömülecek belgeler o dosyaların numaralarıyla; denetim satırları kapanış kaydına kadar (o dahil).
+anının görüntüsünden; dosya listesi o dosyaların numaralarıyla, gömülecek belgeler o çalıştırmanın sonuç satırlarından; denetim satırları kapanış kaydına kadar (o dahil).
 Verilmezse (kapanis=None) bütün yollar bugünkü gibidir.
 """
 
@@ -131,25 +132,24 @@ def kaynak_dosyalar(bag: psycopg.Connection, gun: Gun, dosya_idleri: list[int] |
         (gun.sirket_id, gun.tarih)).fetchall()]
 
 
-def gomulecek_dosyalar(bag: psycopg.Connection, gun: Gun, dosya_idleri: list[int] | None = None) -> list[GomulecekBelge]:
-    """Standart Excel'e (T-116) gömülecek belgeler, dosya numarasına göre: (ad, içerik). Günün ekstreleri ve ekstre getiren banka
-    e-postaları — Tuğçe de ekstre PDF'lerini ve banka e-postalarını gömüyor. T-Base raporu, vadeli listesi ve tanınmayan dosya
-    gömülmez (onun dosyasında yoklar).
+def gomulecek_dosyalar(bag: psycopg.Connection, calisma: int) -> list[GomulecekBelge]:
+    """Standart Excel'e (T-116) gömülecek belgeler, dosya numarasına göre: (ad, içerik). YALNIZ çalıştırmanın karşılaştırmada
+    kullandığı ekstreler — hesap sonucunun bağlandığı ekstre (mutabakat.ekstre_id) — ve ekstre e-postayla geldiyse o e-posta.
+    🔴 T-176 (Tuğçe 06.10.2026, gerçek kullanım): eskiden günün BÜTÜN ekstreleri ve banka e-postaları gömülüyordu; sabah tek tuşla
+    ortak posta kutusundan gelen başka şirketin (ör. Philip Morris Tütün Mamulleri) ekstreleri ve seçilmeyen kopyalar da Excel'e
+    giriyordu. Şimdi listede olmayan hesabın / başka şirketin ekstresi, belge seçiminde seçilmeyen kopya, hiçbir hesaba bağlanmayan
+    dosya, T-Base raporu, vadeli listesi ve tanınmayan dosya gömülmez.
     E-posta güne bağlanmaz, güne yalnız ekleri girer (dosyalar.py / eposta_alma.py; ek: dosya.ust_dosya_id = e-posta). Ek ayrıca
-    gömülmez — e-postanın kendisi gömülür, ek onun içinde zaten vardır; bu yüzden günün dosyasından e-postaya ust_dosya_id ile
-    çıkılır ve aynı e-posta (birden çok eki güne girmiş olsa da) bir kez girer. Ekler tek kattır (iletilen e-postanın ekleri
-    okuyucuda düzleşir), üst üste e-posta yoktur. `dosya_idleri` (T-106 eski kapanış): günün dosyaları yerine o çalıştırmanınkiler."""
+    gömülmez — e-postanın kendisi gömülür (Tuğçe de banka e-postasını gömüyor), ek onun içinde zaten vardır; aynı e-postanın birden
+    çok eki kullanıldıysa e-posta bir kez girer. Ekler tek kattır (iletilen e-postanın ekleri okuyucuda düzleşir).
+    Seçim çalıştırmanın kendi satırlarından kurulur: kapanmış eski bir çalıştırma da (T-106 ?calisma) kendi kullandıklarını gömer;
+    gün sonradan değişse de aynı çalıştırma → aynı belgeler."""
     from .standart import GomulecekBelge
 
-    if dosya_idleri is not None:
-        return [GomulecekBelge(ad, bytes(icerik)) for _, ad, icerik in bag.execute(
-            "SELECT DISTINCT ON (b.id) b.id, b.ad, b.icerik FROM dosya d JOIN dosya b ON b.id = COALESCE(d.ust_dosya_id, d.id) "
-            "WHERE d.id = ANY(%s) AND b.tur IN ('ekstre', 'eposta') ORDER BY b.id", (list(dosya_idleri),)).fetchall()]
     return [GomulecekBelge(ad, bytes(icerik)) for _, ad, icerik in bag.execute(
-        "SELECT DISTINCT ON (b.id) b.id, b.ad, b.icerik FROM gun_dosyasi g JOIN dosya d ON d.id = g.dosya_id "
-        "JOIN dosya b ON b.id = COALESCE(d.ust_dosya_id, d.id) "
-        "WHERE g.sirket_id = %s AND g.tarih = %s AND b.tur IN ('ekstre', 'eposta') ORDER BY b.id",
-        (gun.sirket_id, gun.tarih)).fetchall()]
+        "SELECT DISTINCT ON (b.id) b.id, b.ad, b.icerik FROM mutabakat m JOIN ekstre e ON e.id = m.ekstre_id "
+        "JOIN dosya d ON d.id = e.dosya_id JOIN dosya b ON b.id = COALESCE(d.ust_dosya_id, d.id) "
+        "WHERE m.calisma_id = %s AND b.tur IN ('ekstre', 'eposta') ORDER BY b.id", (calisma,)).fetchall()]
 
 
 def denetim_satirlari(bag: psycopg.Connection, gun: Gun, veri: RaporVerisi, son: int | None = None) -> list[tuple[object, ...]]:

@@ -1,6 +1,6 @@
 # Parity — başlatma
 
-Sürüm: `0.1.0-20261006.0808`
+Sürüm: `0.1.0-20261007.0257`
 
 ## İlk kez (bir kere)
 1. PyCharm → alttaki **Terminal** → şu iki satır (her birinden sonra Enter):
