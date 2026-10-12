@@ -121,15 +121,28 @@ def donem_tek_kademe_mi(bag: psycopg.Connection, sirket_idleri: list[int], bas: 
     return kipler == {"tek"}
 
 
-def kaynak_dosyalar(bag: psycopg.Connection, gun: Gun, dosya_idleri: list[int] | None = None) -> list[tuple[int, str, bytes]]:
-    """Günün dosyaları içerikleriyle: (numara, ad, içerik), numara sırasıyla. `dosya_idleri` (T-106 eski kapanış): o çalıştırmanın
-    kullandığı dosyalar — dosya yalnız eklenir, içeriği değişmez; günden sonradan çıkarılmış olsa da burada durur."""
+# Kanıt paketine giren dosya (T-184): T-Base raporu, vadeli listesi ya da en az bir ekstresi çalıştırmanın sonuç satırlarındaki
+# (yani raporun ve standart Excel'in) bir IBAN'a ait olan dosya. Çok hesaplı belge bölünemez: hesaplarından biri raporda ise bütün girer.
+_PAKETE_GIRER = (
+    "(d.tur IN ('tbase_raporu', 'investment') OR EXISTS (SELECT 1 FROM ekstre e WHERE e.dosya_id = d.id AND e.iban IN "
+    "(SELECT h.iban FROM mutabakat m JOIN hesap h ON h.id = m.hesap_id WHERE m.calisma_id = %s)))")
+
+
+def kaynak_dosyalar(bag: psycopg.Connection, gun: Gun, calisma: int, dosya_idleri: list[int] | None = None) -> list[tuple[int, str, bytes]]:
+    """Kanıt paketinin kaynak dosyaları içerikleriyle: (numara, ad, içerik), numara sırasıyla — günün dosyalarından yalnız T-Base
+    raporu, vadeli listesi ve `calisma`nın sonuç satırlarındaki hesapların ekstreleri (okunmuş ama yanlış gün, mükerrer ya da seçilmeyen
+    kopya da: denetçi sorunlu satırın belgesini görsün). 🔴 T-184 (Tuğçe 10.10.2026): paket günün BÜTÜN dosyalarını koyuyordu; sabah tek
+    tuşun ortak posta kutusundan getirdiği başka şirketin ekstreleri, listede olmayan hesaplar ve tanınmayan dosyalar da kanıta giriyordu.
+    Bunlar raporun Dosyalar sayfasında adıyla ve icindekiler.json'da kalır, yalnız kaynak/'a konmaz. `dosya_idleri` (T-106 eski kapanış):
+    o çalıştırmanın kullandığı dosyalar — dosya yalnız eklenir, içeriği değişmez; günden sonradan çıkarılmış olsa da burada durur.
+    Kural çalıştırmanın kendi satırlarından kurulur: aynı çalıştırma → aynı dosyalar (T-176'daki gibi eski kapanış da yeni kuralla iner)."""
     if dosya_idleri is not None:
         return [(k, ad, bytes(icerik)) for k, ad, icerik in bag.execute(
-            "SELECT id, ad, icerik FROM dosya WHERE id = ANY(%s) ORDER BY id", (list(dosya_idleri),)).fetchall()]
+            f"SELECT d.id, d.ad, d.icerik FROM dosya d WHERE d.id = ANY(%s) AND {_PAKETE_GIRER} ORDER BY d.id",
+            (list(dosya_idleri), calisma)).fetchall()]
     return [(k, ad, bytes(icerik)) for k, ad, icerik in bag.execute(
-        "SELECT d.id, d.ad, d.icerik FROM gun_dosyasi g JOIN dosya d ON d.id = g.dosya_id WHERE g.sirket_id = %s AND g.tarih = %s ORDER BY d.id",
-        (gun.sirket_id, gun.tarih)).fetchall()]
+        f"SELECT d.id, d.ad, d.icerik FROM gun_dosyasi g JOIN dosya d ON d.id = g.dosya_id WHERE g.sirket_id = %s AND g.tarih = %s "
+        f"AND {_PAKETE_GIRER} ORDER BY d.id", (gun.sirket_id, gun.tarih, calisma)).fetchall()]
 
 
 def gomulecek_dosyalar(bag: psycopg.Connection, calisma: int) -> list[GomulecekBelge]:

@@ -8,7 +8,8 @@ Kanıt paketi (ZIP) — denetçiye "bu sonuç hangi dosyalardan, hangi ayarlarla
   rapor.xlsx            günün mutabakat raporu (işlem mutabakatı açıkken Investment / Loan / FX sayfalarıyla; OKUBENI onları da sayar)
   sonuclar.csv          sonuç tablosu (UTF-8, noktalı virgül, tutarlar 1234.56)
   denetim_kaydi.csv     o güne ait denetim kaydı (kim, ne zaman, ne yaptı)
-  kaynak/<no>_<ad>      günün kaynak dosyaları, yüklendiği gibi (özetleri icindekiler.json'da ve raporda)
+  kaynak/<no>_<ad>      T-Base raporu, vadeli listesi ve yalnız raporun hesaplarına ait ekstreler, yüklendiği gibi (T-184,
+                        rapor/veri.kaynak_dosyalar); günün öteki dosyaları raporun Dosyalar sayfasında ve icindekiler.json'da kalır
 Bütün zaman damgaları çalıştırmanın zamanıdır; aynı çalıştırma için paket bayt bayt aynıdır. icindekiler.json kişiyi kimliğiyle
 (kullanıcı adı, değişmez) yazar; ad soyad rapor.xlsx'te, işlem anında kayda yazılmış hâliyle (T-89, rapor/veri.kisi).
 🔴 T-57 denetimi (29.09): onaylayanın ad soyadı (profilden her an değişebilir) içindekiler.json'a canlı giriyordu; kişi adını
@@ -38,7 +39,9 @@ Bu paket bir günün banka mutabakatının kanıtıdır.
 - rapor.xlsx: günün mutabakat raporu ({sayfalar}).
 - sonuclar.csv: aynı sonuç tablosu, makinece okunur biçimde.
 - denetim_kaydi.csv: o güne ait bütün işlemler (kim, ne zaman, ne yaptı).
-- kaynak/: sonuçların çıktığı dosyalar, yüklendiği gibi.
+- kaynak/: sonuçların çıktığı dosyalar, yüklendiği gibi: T-Base raporu, vadeli listesi ve yalnız
+  bu şirketin rapordaki hesaplarına ait ekstreler. Günün öteki dosyaları (başka şirketin ekstresi,
+  listede olmayan hesap, tanınmayan dosya) raporun Dosyalar sayfasında adıyla durur, pakete konmaz.
 - icindekiler.json: her parçanın SHA-256 özeti. Bir dosyanın değişmediğini denetlemek için:
     Windows:  certutil -hashfile <dosya> SHA256
     Linux:    sha256sum <dosya>

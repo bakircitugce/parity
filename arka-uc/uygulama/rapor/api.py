@@ -164,7 +164,7 @@ def kanit_paketi(istek: Request, calisma: int | None = None, gun: Gun = Depends(
     """Günün kanıt paketi. `calisma` (T-106): o kapanmış çalıştırmanın paketi — kendi dosyalarıyla, denetim satırları kapanış kaydına kadar."""
     kapanis = _kapanis(bag, gun, calisma)
     veri = _veri(istek, bag, gun, kapanis=kapanis)
-    icerik = paket_olustur(veri, kaynak_dosyalar(bag, gun, _dosya_idleri(veri, kapanis)),
+    icerik = paket_olustur(veri, kaynak_dosyalar(bag, gun, int(veri.calisma["id"]), _dosya_idleri(veri, kapanis)),
                            denetim_satirlari(bag, gun, veri, kapanis.denetim_sonu if kapanis else None), _logo(istek), _marka(istek))
     denetim.yaz(bag, "kanit_paketi_indirildi", kullanici_id=kullanici.id, kullanici_adi=kullanici.kullanici_adi,
                 nesne=f"calisma:{veri.calisma['id']}", ayrinti={**gun.denetim(), "ozet": hashlib.sha256(icerik).hexdigest(), **_istenen(kapanis)},
