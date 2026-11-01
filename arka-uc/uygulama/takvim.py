@@ -118,6 +118,16 @@ def mutabakat_gunu_mu(tarih: date, tatiller: Iterable[date] = ()) -> bool:
     return is_gunu_mu(tarih, tatiller) or ay_sonu_mu(tarih)
 
 
+def onceki_mutabakat_gunu(tarih: date, tatiller: Iterable[date] = ()) -> date:
+    """Verilen günden önceki ilk mutabakat günü (iş günü ya da ay sonu günü). Sabah tek tuş (pencere, gün kararı) ve günün okuması
+    (hazirlik.gune_cek kural 5: kendi gününe tarihli sabah cetveli) aynı kararı buradan alır."""
+    kume = set(tatiller)
+    gun = tarih - BIR_GUN
+    while not mutabakat_gunu_mu(gun, kume):
+        gun -= BIR_GUN
+    return gun
+
+
 def tatiller(bag: psycopg.Connection) -> Tatiller:
     return frozenset(t for (t,) in bag.execute("SELECT tarih FROM tatil").fetchall())
 

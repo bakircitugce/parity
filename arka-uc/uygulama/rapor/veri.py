@@ -15,7 +15,14 @@ sorgudan dolar (mutabakat/islem_sorgular.gun_islemleri — vadeli / kredi / döv
 rapor bugünküyle bayt bayt aynıdır (rapor/islem_sayfalari.py hiçbir sayfa eklemez).
 Standart Excel'e (T-116) gömülecek belgeler `gomulecek_dosyalar`: çalıştırmanın karşılaştırmada kullandığı ekstreler ve onları getiren
 banka e-postaları (T-176; Tuğçe de bunları gömüyor); başka şirketin ekstresi, seçilmeyen kopya, T-Base raporu, vadeli listesi ve
-tanınmayan dosya gömülmez.
+tanınmayan dosya gömülmez. Ekleri arasında bu çalıştırmada kullanılmayan ek olan e-posta da gömülmez, yerine yalnız kullanılan ekleri
+(T-187); karar `_gomme_secimi`de, her dosyanın durumu raporun Dosyalar sayfasında (`dosyalar` sözlüklerinde "gomme", etiketler.GOMME).
+Belgelerin sırası (T-189): gömülen belgeler, kanıt paketinin kaynak/ dosyaları ("<no>_" numarası bu sıraya göre) ve raporun Dosyalar
+sayfası (`dosyalar`) AYNI sırayla — banka adı → IBAN → dosya numarası (rapor/belge_sirasi.py; bankasız belge — T-Base raporu — önde).
+Ekstrenin görünen adı (T-188, rapor/ekstre_adi.py: "GGAAYYYY BANKA SON4 PB" + uzantı) da aynı bilgiden: gömülen belgenin simge adı
+(GomulecekBelge.ad), kaynak/ parçasının adı (KaynakDosya.gorunen_ad) ve Dosyalar sayfasının "Görünen ad" sütunu (`dosyalar`
+sözlüklerinde "gorunenAd"); yüklenen ad veritabanında, icindekiler.json'da ve Dosyalar sayfasının "Dosya" sütununda olduğu gibi durur.
+Sıra ve ad için her dosyanın ekstreleri (IBAN, tarih, hesabın para birimi, hesap listesindeki bankası) `_ekstre_bilgileri` ile okunur.
 Eski kapanış (T-106, ?calisma=N; mutabakat/kapanislar.Kapanis): rapor o çalıştırmanın kendi sonuçlarından ve o çalıştırmanın kullandığı
 dosyalardan kurulur — bugünkü günün dosyalarından değil. Güne bağlı parçalar (teyit, seçimler, dosyalar, beyanlar) yeniden açılmışsa kapanış
 anının görüntüsünden; dosya listesi o dosyaların numaralarıyla, gömülecek belgeler o çalıştırmanın sonuç satırlarından; denetim satırları kapanış kaydına kadar (o dahil).
@@ -36,8 +43,11 @@ from ..mutabakat.gun_durumu import gecerli_oklar, gun_kapali_mi
 from ..mutabakat.kapanislar import Kapanis
 from ..mutabakat.onaylar import onay_durumu
 from ..mutabakat.sorgular import calisma_ozeti, calismanin_ozeti, gun_dosyalari, secimler, sonuc_satirlari
+from .belge_sirasi import EkstreBilgisi, sirala
+from .ekstre_adi import gorunen_ad
 
-if TYPE_CHECKING:  # standart.py bu dosyadan RaporVerisi alır; döngü olmasın diye tür burada, içe aktarma fonksiyonun içinde
+if TYPE_CHECKING:  # standart.py ve paket.py bu dosyadan RaporVerisi alır; döngü olmasın diye türler burada, içe aktarma fonksiyonun içinde
+    from .paket import KaynakDosya
     from .standart import GomulecekBelge
 
 
@@ -90,11 +100,39 @@ def topla(bag: psycopg.Connection, gun: Gun, dil: str = "tr", islem_mutabakati: 
         # Bugünkü yolda çağrı bugünkü biçimiyle (beyanlar yok); eski kapanışta beyanlar kapanış anının görüntüsünden (T-106)
         islemler = (gun_islemleri(bag, gun, calisma, dil) if anlik is None
                     else gun_islemleri(bag, gun, calisma, dil, beyanlar=anlik["beyanlar"]))  # type: ignore[arg-type]
+    gomme = _gomme_secimi(bag, calisma)[1]  # T-187: Dosyalar sayfasının "Standart Excel'de" sütunu, çalıştırmanın kendi satırlarından
     if anlik is not None:
         return RaporVerisi(gun.tarih, ozet, sonuc_satirlari(bag, calisma, dil), onay_durumu(bag, calisma), anlik["oklar"],  # type: ignore[arg-type]
-                           True, anlik["dosyalar"], anlik["secimler"], gun.sirket_kodu, sirket_adi, islemler)  # type: ignore[arg-type]
+                           True, _dosyalari_sirala(bag, anlik["dosyalar"], gomme), anlik["secimler"], gun.sirket_kodu, sirket_adi, islemler)  # type: ignore[arg-type]
     return RaporVerisi(gun.tarih, ozet, sonuc_satirlari(bag, calisma, dil), onay_durumu(bag, calisma), gecerli_oklar(bag, gun),
-                       gun_kapali_mi(bag, gun), gun_dosyalari(bag, gun), secimler(bag, gun), gun.sirket_kodu, sirket_adi, islemler)
+                       gun_kapali_mi(bag, gun), _dosyalari_sirala(bag, gun_dosyalari(bag, gun), gomme), secimler(bag, gun), gun.sirket_kodu,
+                       sirket_adi, islemler)
+
+
+def _ekstre_bilgileri(bag: psycopg.Connection, dosya_idleri: list[int]) -> dict[int, list[EkstreBilgisi]]:
+    """Dosya → içindeki ekstreler (IBAN, kendi tarihi, hesap listesindeki hesabın para birimi — listede yoksa ekstreninki —, hesap
+    listesindeki bankasının kodu ve adı; listede olmayan hesapta ikisi boş). Sıra (belge_sirasi) ve görünen ad (ekstre_adi) bunlardan
+    kurulur; ekstresi olmayan dosya (T-Base raporu, tanınmayan) sözlükte yoktur. Banka ve para birimi canlı hesap listesinden gelir:
+    liste yeniden yüklenip banka adı ya da hesabın bankası değişirse kapanmış günün sırası ve görünen adları da değişir (paket.py
+    başındaki bilinen açık — T-57 keşfi — buraya da uzanır)."""
+    bilgiler: dict[int, list[EkstreBilgisi]] = defaultdict(list)
+    for dosya_id, iban, tarih, pb, kod, ad in bag.execute(
+            "SELECT e.dosya_id, e.iban, e.tarih, COALESCE(h.para_birimi, e.para_birimi), COALESCE(b.kod, ''), COALESCE(b.ad, '') "
+            "FROM ekstre e LEFT JOIN hesap h ON h.iban = e.iban LEFT JOIN banka b ON b.id = h.banka_id WHERE e.dosya_id = ANY(%s) "
+            "ORDER BY e.dosya_id, e.sira", (list(dosya_idleri),)).fetchall():
+        bilgiler[int(dosya_id)].append(EkstreBilgisi(str(iban), tarih, str(pb), str(kod), str(ad)))
+    return dict(bilgiler)
+
+
+def _dosyalari_sirala(bag: psycopg.Connection, dosyalar: list[dict[str, object]], gomme: dict[int, str]) -> list[dict[str, object]]:
+    """Günün dosya listesi (raporun Dosyalar sayfası, icindekiler.json) banka → IBAN → dosya numarası sırasıyla (T-189); her dosyaya
+    görünen adı (T-188, "gorunenAd" — ekstresiz ya da bankası bilinmeyen dosyada yüklenen adın aynısı) ve standart Excel'e nasıl girdiği
+    (T-187, "gomme": `_gomme_secimi`nin durumu; çalıştırmanın kullanmadığı dosyada "gomulmedi") eklenir. Sözlükler yeniden kurulur: eski
+    kapanışın görüntüsü (T-106 anlık) yerinde değişmez."""
+    bilgiler = _ekstre_bilgileri(bag, [int(d["id"]) for d in dosyalar])  # type: ignore[arg-type]
+    sirali = sirala(dosyalar, lambda d: bilgiler.get(int(d["id"]), []), lambda d: int(d["id"]))  # type: ignore[arg-type]
+    return [{**d, "gorunenAd": gorunen_ad(str(d["ad"]), bilgiler.get(int(d["id"]), [])), "gomme": gomme.get(int(d["id"]), "gomulmedi")}  # type: ignore[arg-type]
+            for d in sirali]
 
 
 def donem_onaylari(bag: psycopg.Connection, sirket_idleri: list[int], bas: date, son: date) -> dict[str, dict[str, str]]:
@@ -128,26 +166,78 @@ _PAKETE_GIRER = (
     "(SELECT h.iban FROM mutabakat m JOIN hesap h ON h.id = m.hesap_id WHERE m.calisma_id = %s)))")
 
 
-def kaynak_dosyalar(bag: psycopg.Connection, gun: Gun, calisma: int, dosya_idleri: list[int] | None = None) -> list[tuple[int, str, bytes]]:
-    """Kanıt paketinin kaynak dosyaları içerikleriyle: (numara, ad, içerik), numara sırasıyla — günün dosyalarından yalnız T-Base
-    raporu, vadeli listesi ve `calisma`nın sonuç satırlarındaki hesapların ekstreleri (okunmuş ama yanlış gün, mükerrer ya da seçilmeyen
-    kopya da: denetçi sorunlu satırın belgesini görsün). 🔴 T-184 (Tuğçe 10.10.2026): paket günün BÜTÜN dosyalarını koyuyordu; sabah tek
-    tuşun ortak posta kutusundan getirdiği başka şirketin ekstreleri, listede olmayan hesaplar ve tanınmayan dosyalar da kanıta giriyordu.
-    Bunlar raporun Dosyalar sayfasında adıyla ve icindekiler.json'da kalır, yalnız kaynak/'a konmaz. `dosya_idleri` (T-106 eski kapanış):
-    o çalıştırmanın kullandığı dosyalar — dosya yalnız eklenir, içeriği değişmez; günden sonradan çıkarılmış olsa da burada durur.
-    Kural çalıştırmanın kendi satırlarından kurulur: aynı çalıştırma → aynı dosyalar (T-176'daki gibi eski kapanış da yeni kuralla iner)."""
+def kaynak_dosyalar(bag: psycopg.Connection, gun: Gun, calisma: int, dosya_idleri: list[int] | None = None) -> list[KaynakDosya]:
+    """Kanıt paketinin kaynak dosyaları içerikleriyle, banka → IBAN → dosya numarası sırasında (T-189; numara 1'den bu sırayla) ve
+    görünen adıyla (T-188; paketteki parça adı, yüklenen ad icindekiler.json'da) —
+    günün dosyalarından yalnız T-Base raporu, vadeli listesi ve `calisma`nın sonuç satırlarındaki hesapların ekstreleri (okunmuş ama
+    yanlış gün, mükerrer ya da seçilmeyen kopya da: denetçi sorunlu satırın belgesini görsün). 🔴 T-184 (Tuğçe 10.10.2026): paket günün
+    BÜTÜN dosyalarını koyuyordu; sabah tek tuşun ortak posta kutusundan getirdiği başka şirketin ekstreleri, listede olmayan hesaplar ve
+    tanınmayan dosyalar da kanıta giriyordu. Bunlar raporun Dosyalar sayfasında adıyla ve icindekiler.json'da kalır, yalnız kaynak/'a
+    konmaz. `dosya_idleri` (T-106 eski kapanış): o çalıştırmanın kullandığı dosyalar — dosya yalnız eklenir, içeriği değişmez; günden
+    sonradan çıkarılmış olsa da burada durur. Kural çalıştırmanın kendi satırlarından kurulur: aynı çalıştırma → aynı dosyalar
+    (T-176'daki gibi eski kapanış da yeni kuralla iner)."""
+    from .paket import KaynakDosya
+
     if dosya_idleri is not None:
-        return [(k, ad, bytes(icerik)) for k, ad, icerik in bag.execute(
-            f"SELECT d.id, d.ad, d.icerik FROM dosya d WHERE d.id = ANY(%s) AND {_PAKETE_GIRER} ORDER BY d.id",
-            (list(dosya_idleri), calisma)).fetchall()]
-    return [(k, ad, bytes(icerik)) for k, ad, icerik in bag.execute(
-        f"SELECT d.id, d.ad, d.icerik FROM gun_dosyasi g JOIN dosya d ON d.id = g.dosya_id WHERE g.sirket_id = %s AND g.tarih = %s "
-        f"AND {_PAKETE_GIRER} ORDER BY d.id", (gun.sirket_id, gun.tarih, calisma)).fetchall()]
+        satirlar = bag.execute(f"SELECT d.id, d.ad, d.icerik FROM dosya d WHERE d.id = ANY(%s) AND {_PAKETE_GIRER} ORDER BY d.id",
+                               (list(dosya_idleri), calisma)).fetchall()
+    else:
+        satirlar = bag.execute(
+            f"SELECT d.id, d.ad, d.icerik FROM gun_dosyasi g JOIN dosya d ON d.id = g.dosya_id WHERE g.sirket_id = %s AND g.tarih = %s "
+            f"AND {_PAKETE_GIRER} ORDER BY d.id", (gun.sirket_id, gun.tarih, calisma)).fetchall()
+    bilgiler = _ekstre_bilgileri(bag, [int(k) for k, _, _ in satirlar])
+    sirali = sirala(satirlar, lambda s: bilgiler.get(int(s[0]), []), lambda s: int(s[0]))
+    return [KaynakDosya(no, str(ad), gorunen_ad(str(ad), bilgiler.get(int(k), [])), int(k), bytes(icerik))
+            for no, (k, ad, icerik) in enumerate(sirali, start=1)]
+
+
+# T-187: e-postanın gövde belgesinin ad eki — eposta_alma.epostayi_isle gövdeden çıkan belgeyi "<konu> (gövde).txt" adıyla kaydeder
+# (Garanti'nin gövdedeki ekstresi, Denizbank'ın eksiz cevabı). Gövde belgesi e-postanın kendisidir, "ek" değil; veritabanında ayrı bir
+# işareti yok, ad eki tek izi.
+_GOVDE_EKI = " (gövde).txt"
+
+
+def _gomme_secimi(bag: psycopg.Connection, calisma: int) -> tuple[dict[int, list[int]], dict[int, str]]:
+    """Standart Excel'e gömülecek belgelerin seçimi (kural `gomulecek_dosyalar` başında): (gömülecek dosya numarası → adını ve sırasını
+    veren, karşılaştırmada kullanılan ekstre dosyaları; kullanılan her ekstre dosyasının durumu — etiketler.GOMME kodu: "kendisi" tek
+    başına gömülen ekstre, "epostasiyla" e-postasının içinde gömülen ek ya da gövde, "eposta_yerine" e-posta yerine tek başına gömülen
+    ek). Çalıştırmanın kullanmadığı dosya durum sözlüğünde yoktur (Dosyalar sayfasında "gomulmedi")."""
+    kullanilan: dict[int, list[int]] = defaultdict(list)  # üst belge (e-posta ya da ekstre dosyasının kendisi) → kullanılan ekstre dosyaları
+    turler: dict[int, str] = {}
+    for b_id, tur, d_id in bag.execute(
+            "SELECT b.id, b.tur, d.id FROM mutabakat m JOIN ekstre e ON e.id = m.ekstre_id JOIN dosya d ON d.id = e.dosya_id "
+            "JOIN dosya b ON b.id = COALESCE(d.ust_dosya_id, d.id) WHERE m.calisma_id = %s AND b.tur IN ('ekstre', 'eposta') "
+            "ORDER BY b.id, d.id", (calisma,)).fetchall():
+        turler[int(b_id)] = str(tur)
+        if int(d_id) not in kullanilan[int(b_id)]:
+            kullanilan[int(b_id)].append(int(d_id))
+    parcalar: dict[int, set[int]] = defaultdict(set)  # e-posta → bütün parçaları (ekler + gövde belgesi); gövde belgeleri ayrıca
+    govdeler: set[int] = set()
+    for ust, d_id, ad in bag.execute("SELECT ust_dosya_id, id, ad FROM dosya WHERE ust_dosya_id = ANY(%s)",
+                                     ([b for b, t in turler.items() if t == "eposta"],)).fetchall():
+        parcalar[int(ust)].add(int(d_id))
+        if str(ad).endswith(_GOVDE_EKI):
+            govdeler.add(int(d_id))
+    gomulecek: dict[int, list[int]] = {}
+    durum: dict[int, str] = {}
+    for b, dosyalar in kullanilan.items():
+        if turler[b] == "ekstre":
+            gomulecek[b], durum[b] = dosyalar, "kendisi"
+        elif govdeler & set(dosyalar) or parcalar[b] <= set(dosyalar):  # ekstre gövdede ya da bütün ekleri kullanıldı: e-posta olduğu gibi
+            gomulecek[b] = dosyalar
+            durum.update(dict.fromkeys(dosyalar, "epostasiyla"))
+        else:  # T-187: e-postada bu çalıştırmada kullanılmayan ek var — e-posta değil, yalnız kullanılan ekler, her biri kendi adıyla
+            for d in dosyalar:
+                gomulecek[d], durum[d] = [d], "eposta_yerine"
+    return gomulecek, durum
 
 
 def gomulecek_dosyalar(bag: psycopg.Connection, calisma: int) -> list[GomulecekBelge]:
-    """Standart Excel'e (T-116) gömülecek belgeler, dosya numarasına göre: (ad, içerik). YALNIZ çalıştırmanın karşılaştırmada
-    kullandığı ekstreler — hesap sonucunun bağlandığı ekstre (mutabakat.ekstre_id) — ve ekstre e-postayla geldiyse o e-posta.
+    """Standart Excel'e (T-116) gömülecek belgeler, banka → IBAN → dosya numarası sırasıyla (T-189; e-posta içindeki ekstrelerin
+    ilk IBAN'ına göre): (görünen ad, içerik). Ad T-188'in görünen adıdır ("GGAAYYYY BANKA SON4 PB" + yüklenen adın uzantısı; e-postada
+    içindeki KULLANILAN ekstrelerden, uzantı e-postanın — .eml / .msg); simgenin altında ve nesnenin içinde bu ad görünür.
+    YALNIZ çalıştırmanın karşılaştırmada kullandığı ekstreler — hesap sonucunun bağlandığı ekstre
+    (mutabakat.ekstre_id) — ve ekstre e-postayla geldiyse o e-posta.
     🔴 T-176 (Tuğçe 06.10.2026, gerçek kullanım): eskiden günün BÜTÜN ekstreleri ve banka e-postaları gömülüyordu; sabah tek tuşla
     ortak posta kutusundan gelen başka şirketin (ör. Philip Morris Tütün Mamulleri) ekstreleri ve seçilmeyen kopyalar da Excel'e
     giriyordu. Şimdi listede olmayan hesabın / başka şirketin ekstresi, belge seçiminde seçilmeyen kopya, hiçbir hesaba bağlanmayan
@@ -155,14 +245,26 @@ def gomulecek_dosyalar(bag: psycopg.Connection, calisma: int) -> list[GomulecekB
     E-posta güne bağlanmaz, güne yalnız ekleri girer (dosyalar.py / eposta_alma.py; ek: dosya.ust_dosya_id = e-posta). Ek ayrıca
     gömülmez — e-postanın kendisi gömülür (Tuğçe de banka e-postasını gömüyor), ek onun içinde zaten vardır; aynı e-postanın birden
     çok eki kullanıldıysa e-posta bir kez girer. Ekler tek kattır (iletilen e-postanın ekleri okuyucuda düzleşir).
+    🔴 T-187 (Tuğçe 10.10.2026, Word 1): e-postanın ekleri arasında bu çalıştırmada KULLANILMAYAN ek varsa (başka şirketin ekstresi,
+    listede olmayan hesap, tanınmayan dosya — dosya.ust_dosya_id = e-posta olan ve mutabakat.ekstre_id → ekstre.dosya_id zincirinde
+    olmayan ek) e-posta gömülmez: o ek e-postanın içinde Excel'e girerdi (T-176'nın e-posta yoluyla geri gelmesi). Yerine yalnız
+    kullanılan ek(ler) gömülür, her biri kendi görünen adıyla. Bütün ekleri kullanılmışsa ya da ekstre e-postanın GÖVDESİNDEYSE (Garanti'nin
+    HTML gövdesi, Denizbank'ın eksiz cevabı — gövde belgesi `_GOVDE_EKI` ile tanınır) e-posta olduğu gibi gömülür. Karar `_gomme_secimi`de;
+    raporun Dosyalar sayfası her dosyada hangisinin olduğunu yazar (sessiz değil).
     Seçim çalıştırmanın kendi satırlarından kurulur: kapanmış eski bir çalıştırma da (T-106 ?calisma) kendi kullandıklarını gömer;
     gün sonradan değişse de aynı çalıştırma → aynı belgeler."""
     from .standart import GomulecekBelge
 
-    return [GomulecekBelge(ad, bytes(icerik)) for _, ad, icerik in bag.execute(
-        "SELECT DISTINCT ON (b.id) b.id, b.ad, b.icerik FROM mutabakat m JOIN ekstre e ON e.id = m.ekstre_id "
-        "JOIN dosya d ON d.id = e.dosya_id JOIN dosya b ON b.id = COALESCE(d.ust_dosya_id, d.id) "
-        "WHERE m.calisma_id = %s AND b.tur IN ('ekstre', 'eposta') ORDER BY b.id", (calisma,)).fetchall()]
+    gomulecek, _ = _gomme_secimi(bag, calisma)
+    belgeler = {int(k): (str(ad), bytes(icerik)) for k, ad, icerik in bag.execute(
+        "SELECT id, ad, icerik FROM dosya WHERE id = ANY(%s)", (list(gomulecek),)).fetchall()}
+    bilgiler = _ekstre_bilgileri(bag, sorted({d for idler in gomulecek.values() for d in idler}))
+
+    def ekstreleri(b: int) -> list[EkstreBilgisi]:
+        """Belgenin sırasını ve adını belirleyen ekstreler: kendi ekstreleri; e-postada kullanılan eklerinin ekstreleri."""
+        return [e for d in gomulecek[b] for e in bilgiler.get(d, [])]
+
+    return [GomulecekBelge(gorunen_ad(belgeler[b][0], ekstreleri(b)), belgeler[b][1]) for b in sirala(gomulecek, ekstreleri, lambda b: b)]
 
 
 def denetim_satirlari(bag: psycopg.Connection, gun: Gun, veri: RaporVerisi, son: int | None = None) -> list[tuple[object, ...]]:
@@ -178,6 +280,6 @@ def denetim_satirlari(bag: psycopg.Connection, gun: Gun, veri: RaporVerisi, son:
     sinir, ek = ("AND id <= %s ", (son,)) if son is not None else ("", ())
     return bag.execute(
         "SELECT zaman, kullanici_adi, eylem, nesne, ayrinti, adres FROM denetim_kaydi "
-        "WHERE eylem NOT IN ('rapor_indirildi', 'kanit_paketi_indirildi', 'eksik_ekstre_taslagi_indirildi') " + sinir +
+        "WHERE eylem NOT IN ('rapor_indirildi', 'kanit_paketi_indirildi', 'eksik_ekstre_taslagi_indirildi', 'yonetici_ozeti_indirildi') " + sinir +
         "AND (nesne IN (%s, %s) OR (ayrinti ->> 'tarih' = %s AND COALESCE(ayrinti ->> 'sirket', %s) = %s) OR nesne = ANY(%s)) ORDER BY id",
         (*ek, gun.etiket, f"gun:{tarih}", tarih, gun.sirket_kodu, gun.sirket_kodu, nesneler)).fetchall()

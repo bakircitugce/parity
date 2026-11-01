@@ -35,12 +35,13 @@ from ..dogrulama import OncekiBelirsiz, dogrula
 from ..dosya_turu import Tespit, uzanti_uyarilari
 from ..okuma_onbellegi.saf import SafOkuma, saf_oku
 from ..okuyucular import ekstre as ekstre_okuyucu  # noqa: F401 — testler okuyucuyu bu addan değiştirir (saf.py aynı modülü çağırır)
-from ..okuyucular import tbase, tbase_yatirim
+from ..okuyucular import tbase, tbase_doviz, tbase_yatirim
 from ..okuyucular.ekstre import Ekstre, KismiHata
 from ..okuyucular.tablo import OkumaHatasi
 from ..okuyucular.tbase import RaporOkumasi
+from ..okuyucular.tbase_doviz import DovizOkumasi
 from ..okuyucular.tbase_yatirim import YatirimOkumasi
-from ..takvim import ay_sonu_mu, is_gunu_mu
+from ..takvim import ay_sonu_mu, is_gunu_mu, onceki_mutabakat_gunu
 from .kapsam import GunBelgesi, OkunamayanDosya
 
 _logger = logging.getLogger("parity.okuma")
@@ -64,17 +65,19 @@ class DosyaOkumasi:
     ekstreler: tuple[Ekstre, ...] = ()
     hata: tuple[str, str] | None = None  # kod: okuyucunun hata kodu (dosya, baslik, tutar…) ya da tur_taninmadi, okuyucu_hatasi
     islem: YatirimOkumasi | None = None  # T-Base vadeli listesi (yalnız işlem mutabakatı açıkken okunur, T-42a)
+    doviz: DovizOkumasi | None = None  # T-Base döviz listesi (yalnız işlem mutabakatı + DOVIZ_LISTESI açıkken okunur, T-42c)
     kismi: tuple[KismiHata, ...] = ()  # T-122: çok hesaplı belgede okunamayan hesaplar (ekstreler okunabilenler)
 
 
 _COKME = ("okuyucu_hatasi", "okuyucu bu belgeyi okuyamadı; belge insana düşer")
 
 
-def dosyayi_oku(ad: str, icerik: bytes, gun: date | None = None, *, islem_listesi: bool = False,
+def dosyayi_oku(ad: str, icerik: bytes, gun: date | None = None, *, islem_listesi: bool = False, doviz_listesi: bool = False,
                 saf: SafOkuma | None = None) -> DosyaOkumasi:
     """Dosyayı türüne göre rapor, ekstre ya da vadeli listesi okuyucusuyla okur; okunamazsa nedeni döner (sessizce düşmez).
     `gun`: dosyanın yüklendiği gün — tarih kolonu olmayan T-Base dışa aktarımı ve vadeli listesinin günü için (T-30, T-42a).
     `islem_listesi`: işlem mutabakatı açık mı (ayar ISLEM_MUTABAKATI); kapalıyken vadeli listesi okunmaz (bkz. dosya başı).
+    `doviz_listesi`: döviz listesi okunsun mu (ayar DOVIZ_LISTESI; işlem mutabakatıyla birlikte, T-42c).
     `saf`: belgenin saf okuması (okuma önbelleğinden, T-58); verilmezse burada okunur."""
     saf = saf_oku(icerik, ad) if saf is None else saf
     tespit = Tespit(saf.bicim, saf.tur, uzanti_uyarilari(ad, saf.bicim))  # uzantı uyarısı dosya adından, her seferinde
@@ -93,7 +96,11 @@ def dosyayi_oku(ad: str, icerik: bytes, gun: date | None = None, *, islem_listes
             if not islem_listesi:  # bayrak kapalı: T-98'deki gibi tanınır, okunmaz, uyarı da üretmez
                 return DosyaOkumasi(tespit)
             return DosyaOkumasi(tespit, islem=tbase_yatirim.oku(icerik, tespit.bicim, ad=ad, gun=gun))
-        if tespit.tur == "calisma_dosyasi":  # girdi değil: okunmaz, uyarı üretmez (bkz. dosya başı)
+        if tespit.tur == "doviz_listesi":  # T-42c: iki bayrak da açıkken okunur; kapalıyken tanınır, okunmaz, uyarı üretmez
+            if not (islem_listesi and doviz_listesi):
+                return DosyaOkumasi(tespit)
+            return DosyaOkumasi(tespit, doviz=tbase_doviz.oku(icerik, tespit.bicim, ad=ad, gun=gun))
+        if tespit.tur in ("calisma_dosyasi", "talimat"):  # girdi değil / günlük okumada okunmaz, uyarı üretmez (talimat T-197: çalıştırmada islem_adimi okur)
             return DosyaOkumasi(tespit)
         return DosyaOkumasi(tespit, hata=("tur_taninmadi", f"belge türü tanınmadı ({tespit.bicim})"))
     except OkumaHatasi as hata:
@@ -133,7 +140,15 @@ def gune_cek(e: Ekstre, gun: date, tatiller: Iterable[date] = ()) -> Ekstre:
        hareketleri" dökümü: dönem sonu bakiyesi 01.06'nındı, 26.05 "başka gün" oluyordu. Günden sonra hareket yoksa yalnız tarih değişir.
     2. Tarihi bilinmeyen hareket varsa eski kural: dönem günün ötesine YALNIZ iş günü olmayan günlerle uzanıyorsa güne yazılır: 🔴 Ziraat'in
        30.04 belgesi "30.04.2026 - 02.05.2026" (1 Mayıs tatil + Cumartesi); arada iş günü varsa dokunulmaz (o günde hareket olmuş olabilir).
-    Dönem günü kapsamıyorsa (gün dönemden önce ya da sonra) dokunulmaz: belge gerçekten başka güne aittir — 4. kural dışında."""
+    Dönem günü kapsamıyorsa (gün dönemden önce ya da sonra) dokunulmaz: belge gerçekten başka güne aittir — 4. kural dışında.
+    5. (P1, inceleme 31.10; Mehmet 01.11.2026 "sessiz yanlış OK kapansın") Kendi gününe tarihli SABAH cetveli ("22/09 08:00 itibari ile"
+       22.09 klasöründe) günün kapanışı değil başlangıcıdır — bankanın günü sabah biter: bir önceki mutabakat gününün kapanışıdır
+       (sabah/gun_karari.sahip_gunu ile aynı karar). Önceki güne tarihlenir: bu günde "yanlış gün" (insana düşer), önceki günün klasöründe
+       kural 3 ile o günün kapanışı. 🔴 Olduğu gibi karşılaştırılınca günün hareketleri görünmeden OK çıkıyordu (Yapı Kredi TL, elle
+       yüklenen aynı sabahın cetveli). Gün içi cetveli (16:46) kendi gününde kalır (Tuğçe 01.11: gelen ekstre yeter) ama karşılaştırma
+       OK'ı notlar: "bakiye saat 16:46 itibarıyla" (karsilastirma.ok_anlik; ekstre.gun_ici_saati)."""
+    if e.tarih == gun and e.bakiye_ani == "gun_basi":
+        return replace(e, tarih=onceki_mutabakat_gunu(gun, tatiller))
     if e.tarih < gun:
         return _ay_sonu_gunune_cek(e, gun, tatiller)
     if e.donem_basi is None:

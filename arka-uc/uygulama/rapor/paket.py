@@ -9,7 +9,12 @@ Kanıt paketi (ZIP) — denetçiye "bu sonuç hangi dosyalardan, hangi ayarlarla
   sonuclar.csv          sonuç tablosu (UTF-8, noktalı virgül, tutarlar 1234.56)
   denetim_kaydi.csv     o güne ait denetim kaydı (kim, ne zaman, ne yaptı)
   kaynak/<no>_<ad>      T-Base raporu, vadeli listesi ve yalnız raporun hesaplarına ait ekstreler, yüklendiği gibi (T-184,
-                        rapor/veri.kaynak_dosyalar); günün öteki dosyaları raporun Dosyalar sayfasında ve icindekiler.json'da kalır
+                        rapor/veri.kaynak_dosyalar); günün öteki dosyaları raporun Dosyalar sayfasında ve icindekiler.json'da kalır.
+                        <no> banka → IBAN → dosya numarası sırasının sıra numarasıdır (T-189, rapor/belge_sirasi.py; eskiden dosya
+                        numarasıydı), iki haneye (dosya 100'ü aşarsa üç) sıfırla doldurulur ki klasör listesi de bu sırada görünsün.
+                        <ad> ekstrenin GÖRÜNEN adıdır (T-188, rapor/ekstre_adi.py: "GGAAYYYY BANKA SON4 PB" + uzantı; ekstresiz ya da
+                        bankası bilinmeyen dosyada yüklendiği ad). Hangi parçanın hangi yüklenen dosya olduğu icindekiler.json
+                        "kaynaklar"da (parça, dosya numarası, yüklenen ad)
 Bütün zaman damgaları çalıştırmanın zamanıdır; aynı çalıştırma için paket bayt bayt aynıdır. icindekiler.json kişiyi kimliğiyle
 (kullanıcı adı, değişmez) yazar; ad soyad rapor.xlsx'te, işlem anında kayda yazılmış hâliyle (T-89, rapor/veri.kisi).
 🔴 T-57 denetimi (29.09): onaylayanın ad soyadı (profilden her an değişebilir) içindekiler.json'a canlı giriyordu; kişi adını
@@ -25,6 +30,7 @@ import hashlib
 import io
 import json
 import zipfile
+from dataclasses import dataclass
 
 from .. import __version__
 from ..mutabakat.teyit import teyit_ozeti
@@ -42,6 +48,10 @@ Bu paket bir günün banka mutabakatının kanıtıdır.
 - kaynak/: sonuçların çıktığı dosyalar, yüklendiği gibi: T-Base raporu, vadeli listesi ve yalnız
   bu şirketin rapordaki hesaplarına ait ekstreler. Günün öteki dosyaları (başka şirketin ekstresi,
   listede olmayan hesap, tanınmayan dosya) raporun Dosyalar sayfasında adıyla durur, pakete konmaz.
+  Dosyalar banka adı, sonra IBAN sırasında numaralıdır (bankasız dosya — T-Base raporu — önde).
+  Ekstrenin adı "GGAAYYYY BANKA SON4 PB" (tarih, banka, IBAN'ın son 4 hanesi, para birimi; çok
+  hesaplı belgede "N HESAP"); hangi numaranın hangi yüklenen dosya olduğu, yüklendiği adıyla,
+  icindekiler.json "kaynaklar" listesinde.
 - icindekiler.json: her parçanın SHA-256 özeti. Bir dosyanın değişmediğini denetlemek için:
     Windows:  certutil -hashfile <dosya> SHA256
     Linux:    sha256sum <dosya>
@@ -52,6 +62,23 @@ Bu paket bir günün banka mutabakatının kanıtıdır.
 _SAYFALAR = "Özet, Sonuçlar, Dosyalar, Daily Transactions"
 # İçindekilere girmeyen ad alanları: profilin bugünkü adı (değişebilir) ve T-89'un kayıttaki adı (eski paketler aynı kalsın; bkz. dosya başı)
 _AD_ALANLARI = frozenset({"adSoyad", "onaylayanAdSoyad", "kaydedenAdSoyad"})
+
+
+@dataclass(frozen=True)
+class KaynakDosya:
+    """Paketin kaynak/ parçası: sıra numarası (T-189 banka sırasında, 1'den), yüklenen ad (icindekiler.json'a), görünen ad (T-188;
+    parçanın adı — rapor/ekstre_adi.py), yüklenen dosyanın numarası, içerik."""
+
+    no: int
+    ad: str
+    gorunen_ad: str
+    dosya_id: int
+    icerik: bytes
+
+
+def kaynak_parcasi(kaynak: KaynakDosya, hane: int) -> str:
+    """kaynak/<no>_<görünen ad>: numara `hane` haneye sıfırla doldurulur (02 → 01_, 02_ …; sıralı listede 10 2'den sonra gelsin)."""
+    return f"kaynak/{kaynak.no:0{hane}d}_{_guvenli_ad(kaynak.gorunen_ad)}"
 
 
 def okubeni(veri: RaporVerisi) -> str:
@@ -87,16 +114,17 @@ def _guvenli_ad(ad: str) -> str:
     return "".join("_" if ch in '\\/:*?"<>|' else ch for ch in ad)
 
 
-def paket_olustur(veri: RaporVerisi, kaynaklar: list[tuple[int, str, bytes]], denetim: list[tuple[object, ...]],
+def paket_olustur(veri: RaporVerisi, kaynaklar: list[KaynakDosya], denetim: list[tuple[object, ...]],
                   logo: bytes | None = None, marka: Marka | None = None) -> bytes:
-    """Kanıt paketinin baytları. `logo`: raporun kurum logosu (T-41); `marka`: raporun renkleri (T-57). İkisi de indirilen
-    Türkçe raporla aynı verilir: paketteki rapor.xlsx indirilen raporla bayt bayt aynıdır."""
+    """Kanıt paketinin baytları. `kaynaklar` veri.kaynak_dosyalar'ın sırasıyla (T-189). `logo`: raporun kurum logosu (T-41); `marka`:
+    raporun renkleri (T-57). İkisi de indirilen Türkçe raporla aynı verilir: paketteki rapor.xlsx indirilen raporla bayt bayt aynıdır."""
+    hane = max(2, len(str(len(kaynaklar))))
     parcalar: dict[str, bytes] = {
         "OKUBENI.txt": okubeni(veri).encode("utf-8"),
         "rapor.xlsx": excel_olustur(veri, "tr", logo, marka),
         "sonuclar.csv": _sonuclar_csv(veri),
         "denetim_kaydi.csv": _denetim_csv(denetim),
-        **{f"kaynak/{no}_{_guvenli_ad(ad)}": icerik for no, ad, icerik in kaynaklar},
+        **{kaynak_parcasi(k, hane): k.icerik for k in kaynaklar},
     }
     icindekiler = {
         "urun": "Parity", "surum": __version__, "tarih": veri.tarih.isoformat(),
@@ -107,6 +135,7 @@ def paket_olustur(veri: RaporVerisi, kaynaklar: list[tuple[int, str, bytes]], de
         "onaylar": [{k: v for k, v in o.items() if k not in _AD_ALANLARI} for o in veri.onay["verilen"]],  # type: ignore[union-attr]
         "secimler": veri.secimler,
         "dosyalar": [{k: d[k] for k in ("id", "ad", "tur", "bicim", "boyut", "ozet")} for d in veri.dosyalar],
+        "kaynaklar": [{"parca": kaynak_parcasi(k, hane), "dosyaId": k.dosya_id, "ad": k.ad} for k in kaynaklar],  # T-189/T-188: parça → yüklenen dosya
         "icerik": [{"ad": ad, "sha256": hashlib.sha256(icerik).hexdigest(), "boyut": len(icerik)} for ad, icerik in sorted(parcalar.items())],
     }
     parcalar["icindekiler.json"] = json.dumps(icindekiler, ensure_ascii=False, indent=2, sort_keys=True, default=str).encode("utf-8")

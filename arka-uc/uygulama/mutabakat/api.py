@@ -45,6 +45,7 @@ from fastapi import APIRouter, Depends, Request, Response
 
 from .. import denetim, ilerleme
 from ..eksik_ekstre_ayari import gun_govdesine_ekle as taslak_alanini_ekle
+from ..yonetici_ozeti_ayari import gun_govdesine_ekle as yonetici_alanini_ekle
 from ..hatalar import UygulamaHatasi
 from ..kullanicilar import Kullanici
 from ..oturum import istemci_adresi, rol_gerekli
@@ -81,7 +82,7 @@ def _gun_govdesi(bag: psycopg.Connection, gun: Gun) -> dict[str, object]:
     """GET /api/gunler/{tarih} gövdesi. Günü sıfırlama ve günü yeniden açma (T-106, yeniden_acma_api.py) da bunu döner: ekran cevabı
     doğrudan günün durumu yapar; gövdeler ayrı ayrı kurulup zamanla ayrışmaz. Adı sabit: sıfırlamanın bütünlük testi buradan yamalar."""
     ozet, oklar, kapali = calisma_ozeti(bag, gun), gecerli_oklar(bag, gun), gun_kapali_mi(bag, gun)
-    return taslak_alanini_ekle(gun_govdesine_ekle({  # T-134: ayar açıkken "eksikEkstreTaslagi" (eksik_ekstre_ayari.py)
+    return yonetici_alanini_ekle(taslak_alanini_ekle(gun_govdesine_ekle({  # T-134 "eksikEkstreTaslagi", T-194 "yoneticiOzeti": ayar açıkken
         **gun.disari(), "calisma": ozet, "oklar": oklar, **teyit_alanlari(bag, gun, oklar), "kapali": kapali,
         "onay": onay_durumu(bag, int(ozet["id"])) if ozet else None,  # type: ignore[arg-type]
         "secimler": secimler(bag, gun), "geriGonderme": son_geri_gonderme(bag, gun),
@@ -89,7 +90,7 @@ def _gun_govdesi(bag: psycopg.Connection, gun: Gun) -> dict[str, object]:
         **ay_sonu_alanlari(bag, gun),  # T-87 ay sonu; T-42a işlem mutabakatı bayrağı
         **ay_sonu_islem_alanlari(bag, gun),  # T-107 ay sonunda işlem denkliği (yalnız işlem mutabakatı açıkken)
         "genisExcelYalnizYonetici": genis_excel_yalniz_yonetici(bag),  # T-116: ekran yönetici olmayana "Mutabakat raporu" kartını gizler
-        **gun_govdesi_alanlari(bag, gun, kapali)}))  # T-106: ayar açıkken / gün yeniden açıldıysa; yoksa alan yok
+        **gun_govdesi_alanlari(bag, gun, kapali)})))  # T-106: ayar açıkken / gün yeniden açıldıysa; yoksa alan yok
 
 
 def _dosyayi_cikar(bag: psycopg.Connection, gun: Gun, dosya_id: int, kullanici: Kullanici, adres: str) -> bool:

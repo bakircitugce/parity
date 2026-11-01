@@ -135,8 +135,14 @@ def ben(istek: Request, kullanici: Kullanici = Depends(gecerli_kullanici)) -> di
 def oturum_govdesi(kullanici: Kullanici, ayar: Ayarlar) -> dict[str, object]:
     """Girişin ve "ben"in kullanıcı gövdesi (ikisi aynı). T-135: sabah tek tuş açıkken "sabahTekTus" (sabah/ayar.py). T-154: fotoğraf
     zorunluyken (ayar FOTOGRAF_ZORUNLU) yönetici dışındaki kişide "fotografZorunlu": true — ekran fotoğrafı olmayana önce yükleme
-    sayfasını açar (kapı ekrandadır: fotoğraf bir güvenlik denetimi değil, kimin ne yaptığını göstermek içindir). Kapalıyken gövde aynen."""
+    sayfasını açar (kapı ekrandadır: fotoğraf bir güvenlik denetimi değil, kimin ne yaptığını göstermek içindir). Kapalıyken gövde aynen.
+    T-200: gün sonu hatırlatması açıkken "gunSonuHatirlatmasi": true — ekran yalnız bu varsa /api/hatirlatma'yı sorar (kapalı kurulumda
+    fazladan istek yok)."""
     govde = sabah_ayar.oturuma_ekle(kullanici.disari(), ayar)
     if ayar.fotograf_zorunlu and kullanici.rol != "yonetici":
         govde["fotografZorunlu"] = True
+    if ayar.gun_sonu_hatirlatmasi:
+        govde["gunSonuHatirlatmasi"] = True
+    if ayar.talimat_klasoru:  # T-201: ekran Yükle adımında "Talimatları klasörden al" kartını yalnız bu varsa çizer
+        govde["talimatKlasoru"] = True
     return govde

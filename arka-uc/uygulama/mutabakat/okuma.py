@@ -26,12 +26,13 @@ from datetime import date
 
 import psycopg
 
-from .. import eslesme, ilerleme, islem_ayari, takvim
+from .. import doviz_ayari, eslesme, ilerleme, islem_ayari, takvim
 from ..dogrulama import dogrula
 from ..dosya_turu import Tespit
 from ..okuma_onbellegi import onbellek as okuma_onbellegi
 from ..okuyucular.ekstre import Ekstre, KismiHata
 from ..okuyucular.tbase import RaporOkumasi
+from ..okuyucular.tbase_doviz import DovizOkumasi
 from ..okuyucular.tbase_yatirim import YatirimOkumasi
 from . import saklama
 from .gun import Gun
@@ -61,6 +62,7 @@ class OkunanDosya:
     eslesmeyenler: tuple[Eslesmeyen, ...] = ()  # hesaba bağlanamayan ekstreler (T-48)
     islem: YatirimOkumasi | None = None  # okunmuş T-Base vadeli listesi (işlem mutabakatı açıkken, T-42a)
     kismi: tuple[KismiHata, ...] = ()  # çok hesaplı belgede okunamayan hesaplar (T-122); `belgeler` okunabilenler
+    doviz: DovizOkumasi | None = None  # T-42c: okunmus doviz listesi (yalniz DOVIZ_LISTESI acikken)
 
 
 @dataclass(frozen=True)
@@ -95,11 +97,17 @@ class GunOkumasi:
         (`hata`). Kaç tane olduğu ve hangisinin okunduğu çalıştırmanın kararıdır (islem_adimi.py)."""
         return [d for d in self.dosyalar if d.tespit.tur == "investment"]
 
+    def doviz_listeleri(self) -> list[OkunanDosya]:
+        """Günün T-Base döviz listesi dosyaları (tür "doviz_listesi", T-42c), güne eklenme sırasıyla — okunmuş (`doviz`) ya da
+        okunamamış (`hata`); bayrak kapalıyken okunmamış (ikisi de yok)."""
+        return [d for d in self.dosyalar if d.tespit.tur == "doviz_listesi"]
 
-def gunu_oku(bag: psycopg.Connection, gun: Gun, islem_listesi: bool | None = None) -> GunOkumasi:
+
+def gunu_oku(bag: psycopg.Connection, gun: Gun, islem_listesi: bool | None = None, doviz_listesi: bool | None = None) -> GunOkumasi:
     """Günün dosyalarını okur ve ekstrelerini doğrular (yazmaz). `islem_listesi`: vadeli listesi okunsun mu (verilmezse isteğin
     işlem mutabakatı bayrağı)."""
     islem = islem_ayari.acik_mi() if islem_listesi is None else islem_listesi
+    doviz = doviz_ayari.acik_mi() if doviz_listesi is None else doviz_listesi  # T-42c
     dosyalar = saklama.gun_dosyalari(bag, gun)
     tatil = takvim.tatiller(bag)  # T-38: süreklilikte hafta sonu ve tatil boşluk sayılmaz; T-115: dönem ekstresinin güne çekilmesi
     gecmis_db = saklama.gecmis(bag)  # T-118: hareketsiz bakiyesiz belgenin bakiyesi önceki günden; aşağıda süreklilik için de kullanılır
@@ -111,7 +119,7 @@ def gunu_oku(bag: psycopg.Connection, gun: Gun, islem_listesi: bool | None = Non
         gorunen = ad if ad_sayisi[ad] == 1 else f"{ad} (#{dosya_id})"
         ilerleme.adim(gun, "dosya_okunuyor", dosya=gorunen, sira=sira_no, toplam=len(dosyalar))  # T-59: ekran canlı görür
         # gün: tarihsiz T-Base dışa aktarımı ve vadeli listesi için; belgeden saf okuma önbellekten (T-58), gerisi her seferinde
-        okuma = dosyayi_oku(gorunen, icerik, gun.tarih, islem_listesi=islem, saf=onbellek.oku(icerik, gorunen))
+        okuma = dosyayi_oku(gorunen, icerik, gun.tarih, islem_listesi=islem, doviz_listesi=doviz, saf=onbellek.oku(icerik, gorunen))
         # T-118 önce bakiye (önceki gün / 0), sonra T-115 dönem ekstresinin güne çekilmesi (çözülmüş belge "hareketsiz: açılış = kapanış")
         cozulmus = [hareketsiz_bakiye(e, gecmis_db) for e in okuma.ekstreler]
         cekilmis = [gune_cek(e, gun.tarih, tatil) for e in cozulmus]
@@ -140,5 +148,5 @@ def gunu_oku(bag: psycopg.Connection, gun: Gun, islem_listesi: bool | None = Non
                     okuma.hata,
                     tuple(Eslesmeyen(sira, es.ekstre, es.durum, tuple(a.iban for a in es.adaylar))
                           for sira, e in enumerate(okuma.ekstreler, start=1) if not (es := esleme[(dosya_id, sira)]).bagli),
-                    okuma.islem, okuma.kismi)
+                    okuma.islem, okuma.kismi, okuma.doviz)
         for dosya_id, gorunen, ozet, okuma in okunanlar))

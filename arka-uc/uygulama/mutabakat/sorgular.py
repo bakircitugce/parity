@@ -125,7 +125,7 @@ def neden_metni(sebep: str, ayrinti: dict[str, object], dil: str) -> str:
 
 # notlu OK nedenleri → kısa not kodu (aciklama.py); zincir kesik 04.10.2026, hafta sonu / tatil arası T-172 (05.10.2026)
 _NOTLAR = {"ok_dogrulanamadi": "not_dogrulanamadi", "ok_ilk_gun": "not_ilk_gun", "ok_zincir_kesik": "not_zincir_kesik",
-           "ok_hafta_sonu": "not_hafta_sonu"}
+           "ok_hafta_sonu": "not_hafta_sonu", "ok_anlik": "not_anlik"}  # ok_anlik: P1 01.11.2026, günün sonundan önceki anın bakiyesi
 
 
 def not_metni(ayrinti: dict[str, object], dil: str) -> str | None:

@@ -3,7 +3,8 @@ Karşılaştırma motoru (T-15) — her hesap için SAP, T-Base ve banka kapanı
 
 Sonuç önceliği (bir hesapta ilk tutan kural; testler/ornekler/README.md):
   1 raporda_yok · 2 yanlis_gun / ekstre_yok · 3 mukerrer_belge · 4 okunamadi · 5 bakiye_bos · 6 para_birimi_farkli ·
-  7 fark · 8 ok (notlu: ilk gün T-65 · zincir kesik 04.10 · hafta sonu arası T-172 · ekstre zinciri doğrulanamadı T-119) · 9 ok
+  7 fark · 8 ok (notlu: ilk gün T-65 · zincir kesik 04.10 · hafta sonu arası T-172 · ekstre zinciri doğrulanamadı T-119 · günün sonundan
+  önceki anın bakiyesi P1 01.11 — `ok_anlik`, saat cümlede; FARK'ta da cümlenin sonunda) · 9 ok
 - İlk gün istisnası (T-65, ürün sahibi 28.09.2026): tutarlar eşit, belge kendi içinde tuttu ve doğrulamanın tek yapılamayan denetimi
   "önceki ekstre sistemde yok" ise sonuç OK, nedeni `ok_ilk_gun` (notlu).
 - Zincir kesik (ürün sahibi onayı 04.10.2026): tutarlar eşit, belge kendi içinde tuttu ve tek yapılamayan denetim süreklilik — önceki ekstre
@@ -44,6 +45,7 @@ from datetime import date
 from decimal import Decimal
 
 from ..aciklama import yaz, metin
+from ..okuyucular.ekstre import gun_ici_saati
 from ..okuyucular.tbase import RaporSatiri
 from ..para import duz_yaz
 from .kapsam import BeklenenHesap, GunBelgesi, GunKapsami, HesapKapsami, Uyari
@@ -105,6 +107,10 @@ def _sonuc(k: HesapKapsami, sonuc: str, neden: tuple[str, dict[str, object]], ra
         # T-118: bankanın bakiyesi ekstreden değil, hareketsiz gün kuralından — OK'ta da farkta da görünür (sessiz değil)
         tarih = belge.ekstre.bakiye_kaynagi_tarihi
         ekler.append({"kod": f"bakiye_kaynagi_{belge.ekstre.bakiye_kaynagi}", "degerler": {"tarih": tarih.isoformat()} if tarih else {}})
+    if belge is not None and sonuc != "ok" and (saat := gun_ici_saati(belge.ekstre)):
+        # P1 (01.11.2026): bankanın bakiyesi günün sonundan önceki bir ana ait (Yapı Kredi 16:46 cetveli kendi gününde) — FARK'ta ve öteki
+        # sonuçlarda cümlenin sonunda söylenir; OK'ta nedenin kendisi söyler (ok_anlik, notlu)
+        ekler.append({"kod": "bakiye_ani_gun_ici", "degerler": {"saat": saat}})
     zincir: dict[str, object] | None = None
     for ek in reversed(ekler):  # iki ek birlikte gerekebilir (para birimi farklı + hareketsiz gün): iç içe, sırayla yazılır (aciklama.metin)
         zincir = {**ek, "ek": zincir} if zincir else ek
@@ -181,15 +187,25 @@ def hesap_karsilastir(k: HesapKapsami, tolerans: Decimal) -> HesapSonucu:
         # T-172 incelemesi: fark hafta sonu / tatil arasındaki hareketten olabilir — denetimin cümlesi (iki tutar, aradaki fark) nedende kalsın
         hafta_sonu = belge.dogrulama.ayrinti()[0] if belge.dogrulama.yalniz_hafta_sonu() else None
         return _sonuc(k, "fark", neden, rapor, belge, _tutmayan(sap, tbase, banka, esit), farklar, ek=hafta_sonu)
+    notlu = _notlu_ok(belge)
+    if saat := gun_ici_saati(belge.ekstre):
+        # P1 (01.11.2026): bakiye günün sonundan önceki anın (16:46) — OK ama notlu, saat cümlede; başka not da varsa cümlenin sonuna eklenir
+        ek = {"kod": "not_" + notlu[0][3:], "degerler": notlu[1]} if notlu else None
+        return _sonuc(k, "ok", ("ok_anlik", {"saat": saat}), rapor, belge, farklar=farklar, ek=ek)
+    return _sonuc(k, "ok", notlu or ("ok", {}), rapor, belge, farklar=farklar)
+
+
+def _notlu_ok(belge: GunBelgesi) -> tuple[str, dict[str, object]] | None:
+    """Üç tutar eşitken OK'ın notu (kod + değerler); nota gerek yoksa None. Sıra öncelik sırasıdır."""
     if belge.dogrulama.yalniz_ilk_gun():  # T-65: sistemdeki ilk belge; tutarlar eşit ve belge kendi içinde tuttu → notlu OK
-        return _sonuc(k, "ok", ("ok_ilk_gun", {}), rapor, belge, farklar=farklar)
+        return "ok_ilk_gun", {}
     if belge.dogrulama.yalniz_zincir_kesik():  # 04.10: önceki ekstre bir önceki iş gününün değil; tutarlar eşit, belge tuttu → notlu OK
-        return _sonuc(k, "ok", ("ok_zincir_kesik", {"denetimler": belge.dogrulama.ayrinti()}), rapor, belge, farklar=farklar)
+        return "ok_zincir_kesik", {"denetimler": belge.dogrulama.ayrinti()}
     if belge.dogrulama.yalniz_hafta_sonu():  # T-172: hafta sonu / tatil arasında açılış önceki kapanışı tutmuyor; tutarlar eşit → notlu OK
-        return _sonuc(k, "ok", ("ok_hafta_sonu", {"denetimler": belge.dogrulama.ayrinti()}), rapor, belge, farklar=farklar)
+        return "ok_hafta_sonu", {"denetimler": belge.dogrulama.ayrinti()}
     if belge.dogrulama.sonuc == "dogrulanamadi":  # T-119: notlu OK (eskiden DOĞRULANAMADI); denetimler nedende
-        return _sonuc(k, "ok", ("ok_dogrulanamadi", {"denetimler": belge.dogrulama.ayrinti()}), rapor, belge, farklar=farklar)
-    return _sonuc(k, "ok", ("ok", {}), rapor, belge, farklar=farklar)
+        return "ok_dogrulanamadi", {"denetimler": belge.dogrulama.ayrinti()}
+    return None
 
 
 def karsilastir(kapsam: GunKapsami, tolerans: Decimal = Decimal("0.00")) -> GunSonucu:

@@ -365,6 +365,12 @@ OZELLIK_ORTAMI = (("islem_mutabakati", "ISLEM_MUTABAKATI"),  # T-42 vadeli / kre
                   ("toplu_yukleme", "TOPLU_YUKLEME"),  # T-127 klasörden toplu yükleme + renkli takvim
                   ("kaynak_gosterimi", "KAYNAK_GOSTERIMI"),  # T-132 rakamın yeri
                   ("tekrar_eden_fark", "TEKRAR_EDEN_FARK"),  # T-133 tekrar eden fark
+                  ("en_son_ekstre", "EN_SON_EKSTRE"),  # T-196 aynı gün birden çok ekstrede en son gönderilen (öneri)
+                  ("ekstre_adi_klasorde", "EKSTRE_ADI_KLASORDE"),  # T-188 görünen adlı kopyalar gün klasöründe (EKSTRELER/ADLI)
+                  ("talimat_kontrolu", "TALIMAT_KONTROLU"),  # T-197 hazine talimatı ↔ T-Base vadeli satırı
+                  ("doviz_listesi", "DOVIZ_LISTESI"),  # T-42c T-Base döviz (FX) listesi okunur, döviz talimatıyla karşılaştırılır
+                  ("yonetici_ozeti", "YONETICI_OZETI"),  # T-194 yöneticiye özet e-postası taslağı (.eml)
+                  ("gun_sonu_hatirlatmasi", "GUN_SONU_HATIRLATMASI"),  # T-200 kesim saatinden sonra kapanmamış önceki iş günü için şerit
                   ("eksik_ekstre_taslagi", "EKSIK_EKSTRE_TASLAGI"),  # T-134 eksik ekstre e-posta taslağı
                   ("fotograf_zorunlu", "FOTOGRAF_ZORUNLU"),  # T-154 ilk girişte fotoğraf (yönetici hariç)
                   ("klasor_secici", "KLASOR_SECICI"))  # T-162 gün klasörünün yeri için "Klasör seç…" (Windows penceresi)
@@ -403,6 +409,10 @@ class Sunucu:
         ek.update(ozellik_ortami(paket))  # T-42, T-127, T-132, T-133, T-134: uygulamada varsayılan kapalı; tohumda açıksa bu kurulumda açık
         if paket.get("standart_arsiv_baglantisi"):  # T-116 standart Excel'de "Attachment File" köprüsü (kurumun arşiv klasörü); yoksa köprü yok
             ek["STANDART_ARSIV_BAGLANTISI"] = str(paket["standart_arsiv_baglantisi"])
+        if paket.get("yonetici_ozeti_alicilar"):  # T-194 taslağın alıcıları (virgülle); yoksa taslak alıcısız açılır
+            ek["YONETICI_OZETI_ALICILAR"] = str(paket["yonetici_ozeti_alicilar"])
+        if paket.get("talimat_klasoru"):  # T-201 hazine talimatlarının klasörü (ağ yolu olabilir); yoksa "Talimatları klasörden al" yok
+            ek["TALIMAT_KLASORU"] = str(paket["talimat_klasoru"])
         ek.update(sabah_ortami(paket, VERI))  # T-135 sabah tek tuş: uygulamada varsayılan kapalı; tohumda açıksa ayarlarıyla
         if ilk_sifre:  # yalnız ilk açılışta: hiç kullanıcı yokken uygulama ilk yöneticiyi bu şifreyle açar
             ek.update({"ILK_YONETICI_KULLANICI": YONETICI, "ILK_YONETICI_SIFRE": ilk_sifre})
@@ -775,11 +785,11 @@ def pencere(kilit) -> None:  # type: ignore[no-untyped-def]
                 is_()
             except BaslatmaHatasi as hata:
                 gunluk.error("açılamadı: %s", hata)
-                kok.after(0, lambda: hata_ekrani(str(hata)))
+                kok.after(0, lambda neden=str(hata): hata_ekrani(neden))
                 return
             except Exception as hata:  # noqa: BLE001 — beklenmeyen hata da pencerede görünsün, günlükte ayrıntısı
                 gunluk.exception("beklenmeyen hata")
-                kok.after(0, lambda: hata_ekrani(f"beklenmeyen hata ({type(hata).__name__})"))
+                kok.after(0, lambda neden=f"beklenmeyen hata ({type(hata).__name__})": hata_ekrani(neden))
                 return
             kok.after(0, bitince)
         threading.Thread(target=calis, daemon=True).start()
@@ -849,7 +859,7 @@ def pencere(kilit) -> None:  # type: ignore[no-untyped-def]
             is_()
         except Exception as hata:  # noqa: BLE001
             gunluk.exception("işlem başarısız")
-            kok.after(0, lambda: durum.set(f"Olmadı: {hata}"))
+            kok.after(0, lambda metin=f"Olmadı: {hata}": durum.set(metin))
 
     def sifre_penceresi() -> None:
         ust = tk.Toplevel(kok)
@@ -905,7 +915,7 @@ def pencere(kilit) -> None:  # type: ignore[no-untyped-def]
             try:
                 guvenlik = parity.geri_don(yedek.yol)
             except geri_donus.GeriDonusHatasi as hata:
-                kok.after(0, lambda: geri_donus_bitti(None, hata))
+                kok.after(0, lambda neden=hata: geri_donus_bitti(None, neden))
                 return
             except Exception:  # noqa: BLE001 — akış başlamadan (adımlar kurulurken) çıkan hata: hiçbir şeye dokunulmadı
                 gunluk.exception("yedekten geri dönüş başlamadı")

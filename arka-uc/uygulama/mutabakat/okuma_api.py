@@ -11,7 +11,9 @@ Günün dosyalarından ne okunduğunu, karşılaştırmayı çalıştırmadan g�
 - çok hesaplı belgede okunamayan hesaplar (`kismi`, T-122): hesap (IBAN ya da hesap no, tamamı) ve kısaltılmışı (uyarıyla aynı yazım),
   satır, kod, okuyucunun nedeni — ekran "N hesap: M okundu, K okunamadı" notu ve hesap başına satır yazar.
 Aynı hesap-gün için birden çok dosyada ekstre varsa `catismalar` adayları ve insanın seçimiyle döner (seçim ekranı bunu
-kullanır; sunucudaki seçim kuralıyla aynı: o gün, o IBAN, en az iki ayrı dosya).
+kullanır; sunucudaki seçim kuralıyla aynı: o gün, o IBAN, en az iki ayrı dosya). EN_SON_EKSTRE açıkken (T-196) adaylarda e-postanın
+gönderim zamanı (`zaman`), çatışmada Parity'nin önerisi (`onerilen`) ve aynı kapanışlı çatışmada kendiliğinden esas alınanlar
+(`otomatikSecimler`); kapalıyken bu alanlar HİÇ yok (gövde bugünküyle birebir).
 İşlem mutabakatı açıkken (T-42a) her dosyada `islemListesi`: okunmuş T-Base vadeli listesinin özeti (okunan satır sayısı, listenin günü,
 satır hataları — islem_sorgular.liste_ozeti), vadeli listesi olmayan ya da okunamayan dosyada null; kapalıyken alan hiç yok.
 Çalıştırmayla AYNI okuma yolundan geçer (okuma.py). İş verisine hiçbir şey yazmaz (yalnız okuma önbelleğine — T-58, iş verisi değil);
@@ -25,12 +27,13 @@ from datetime import date
 import psycopg
 from fastapi import APIRouter, Depends
 
-from .. import ilerleme, islem_ayari
+from .. import en_son_ekstre_ayari, ilerleme, islem_ayari
 from ..aciklama import dil_sec, yaz
 from ..para import duz_yaz
 from ..sirketler import gunu_coz
 from ..veritabani import baglanti
 from . import saklama
+from .en_son_ekstre import belge_zamanlari, oneriler
 from .gun import Gun
 from .islem_sorgular import liste_ozeti
 from .kapsam import GunBelgesi, hesap_kisalt
@@ -76,7 +79,8 @@ def _dosya(d: OkunanDosya, tarih: date, hesaplar: dict[str, str], dil: str) -> d
         "kismi": [{"hesap": k.hesap, "hesapKisa": hesap_kisalt(k.hesap), "satir": k.satir, "kod": k.kod, "neden": k.neden} for k in d.kismi],  # T-122
         "hata": None if d.hata is None else {"kod": d.hata[0], "neden": d.hata[1]}}
     if islem_ayari.acik_mi():  # T-42a: çalıştırmayla aynı bayrakla okundu (okuma.gunu_oku)
-        govde["islemListesi"] = liste_ozeti(d.islem) if d.islem is not None else None
+        govde["islemListesi"] = (liste_ozeti(d.islem) if d.islem is not None
+                                 else liste_ozeti(d.doviz, "doviz") if d.doviz is not None else None)  # T-42c
     return govde
 
 
@@ -92,6 +96,23 @@ def _catismalar(okuma: GunOkumasi, tarih: date, hesaplar: dict[str, str], secim:
             if len({d for d, _ in adaylar}) > 1 and not ayni_kapanis(tuple(b for _, b in adaylar))]  # aynı kapanışlı kopyalar çatışma değil (T-52)
 
 
+def _en_son_ekstre(bag: psycopg.Connection, okuma: GunOkumasi, tarih: date, secim: dict[str, int],
+                   catismalar: list[dict[str, object]]) -> dict[str, object]:
+    """T-196 (yalnız EN_SON_EKSTRE açıkken): çatışan adaylara e-postanın gönderim zamanı ve `onerilen` (en son gönderilen; zamanı
+    bilinmeyen aday varsa None) eklenir; aynı kapanışlı çatışmada kendiliğinden esas alınanlar `otomatikSecimler`de (çalıştırmayla AYNI
+    kural: en_son_ekstre.otomatik_secim). Kapalıyken çağrılmaz: gövde bugünküyle birebir."""
+    zamanlar = belge_zamanlari(bag, [d for d, _, _ in okuma.belgeler()])
+    oneriler_ = {o.iban: o for o in oneriler(okuma, tarih, zamanlar)}
+    for c in catismalar:
+        oneri = oneriler_.get(str(c["iban"]))
+        c["onerilen"] = oneri.dosya_id if oneri else None
+        for a in c["adaylar"]:  # type: ignore[union-attr]
+            zaman = zamanlar.get(int(a["dosyaId"]))  # type: ignore[index]
+            a["zaman"] = zaman.isoformat() if zaman else None  # type: ignore[index]
+    return {"otomatikSecimler": [{"iban": o.iban, "dosyaId": o.dosya_id, "adaySayisi": o.aday_sayisi}
+                                 for o in oneriler_.values() if o.otomatik and o.iban not in secim]}
+
+
 @yonlendirici.get("/api/gunler/{tarih}/okuma")
 def gunun_okumasi(dil: str = "tr", gun: Gun = Depends(gunu_coz), bag: psycopg.Connection = Depends(baglanti)) -> dict[str, object]:
     dil = dil_sec(dil)
@@ -102,5 +123,6 @@ def gunun_okumasi(dil: str = "tr", gun: Gun = Depends(gunu_coz), bag: psycopg.Co
         ilerleme.bitir(gun)
     hesaplar = {h.iban: h.ad for h in saklama.beklenen_hesaplar(bag, gun.sirket_id)}
     secim = dict(bag.execute("SELECT iban, dosya_id FROM gun_secimi WHERE sirket_id = %s AND tarih = %s", (gun.sirket_id, gun.tarih)).fetchall())
-    return {**gun.disari(), "dosyalar": [_dosya(d, gun.tarih, hesaplar, dil) for d in okuma.dosyalar],
-            "catismalar": _catismalar(okuma, gun.tarih, hesaplar, secim)}
+    catismalar = _catismalar(okuma, gun.tarih, hesaplar, secim)
+    ek = _en_son_ekstre(bag, okuma, gun.tarih, secim, catismalar) if en_son_ekstre_ayari.acik_mi() else {}
+    return {**gun.disari(), "dosyalar": [_dosya(d, gun.tarih, hesaplar, dil) for d in okuma.dosyalar], "catismalar": catismalar, **ek}

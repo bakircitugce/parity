@@ -34,7 +34,8 @@ from ..okuyucular import ekstre, ocr, pdf
 
 ONBELLEK_SURUMU = 1
 _UYGULAMA = Path(__file__).resolve().parents[1]
-_DAYANAKLAR = ("okuyucular", "dosya_turu", "metin", "para", "iban", "takvim", "eslesme", "hatalar")  # "okuyucular": paketin __init__'i
+_DAYANAKLAR = ("okuyucular", "dosya_turu", "metin", "para", "iban", "takvim", "eslesme", "hatalar",
+               "talimat", "talimat.zarf", "talimat.okuma", "talimat.okuma_doviz")  # T-197: tür tespiti (dosya_turu) talimat paketine dayanır; "okuyucular", "talimat": paketin __init__.i
 _KITAPLIKLAR = ("openpyxl", "xlrd", "pypdf", "pypdfium2", "pillow", "olefile")
 _DILLER = ("tur", "eng", "osd")
 

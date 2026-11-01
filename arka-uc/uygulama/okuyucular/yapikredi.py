@@ -32,7 +32,7 @@ from __future__ import annotations
 
 import re
 from dataclasses import replace
-from datetime import date
+from datetime import date, datetime
 from decimal import Decimal
 
 from .. import iban, para
@@ -113,6 +113,14 @@ def _an_turu(itibari: re.Match[str] | None, duzenleme: re.Match[str] | None) -> 
     return "gun_basi" if (int(itibari.group(2)), int(itibari.group(3))) <= _SABAH_GONDERIMI else "gun_ici"
 
 
+def _an_zamani(itibari: re.Match[str] | None, duzenleme: re.Match[str] | None) -> datetime | None:
+    """Anın gün ve saati (Ekstre.bakiye_ani_zamani) — an biliniyorsa (_an_turu boş değilse) dolu."""
+    if not _an_turu(itibari, duzenleme):
+        return None
+    assert itibari is not None
+    return datetime.combine(_tarih(itibari.group(1)), datetime.min.time()).replace(hour=int(itibari.group(2)), minute=int(itibari.group(3)))
+
+
 class YapiKrediPdf:
     ad = AD
     surum = SURUM
@@ -158,6 +166,7 @@ class YapiKrediPdf:
             kaynaklar={"iban": _kaynak(iban_yeri[0]), "tarih": _kaynak(tarih_yeri[0]), "para_birimi": _kaynak(pb_yeri[0]),
                        "acilis": _kaynak(acilis_yeri[0]), "kapanis": _kaynak(kapanis_yeri[0])},
             bakiye_ani=_an_turu(itibari[1] if itibari else None, duzenleme[1] if duzenleme else None),
+            bakiye_ani_zamani=_an_zamani(itibari[1] if itibari else None, duzenleme[1] if duzenleme else None),
         )]
 
     @staticmethod

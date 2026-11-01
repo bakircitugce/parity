@@ -43,6 +43,7 @@ from ..dosya_turu import bicim_bul
 from ..dosyalar import dosya_al
 from ..hatalar import UygulamaHatasi
 from ..kullanicilar import Kullanici
+from ..rapor.veri import gomulecek_dosyalar  # T-188: Excel'deki simgelerle aynı liste ve ad
 from ..mutabakat.calistirma import calistir, sonraki_gunleri_yenile
 from ..mutabakat.gun import Gun
 from ..mutabakat.gun_durumu import GunKapali, gecerli_calisma, kapaliysa_dur
@@ -51,7 +52,7 @@ from ..mutabakat.saklama import en_eski_ekstre_tarihi
 from ..mutabakat.sorgular import calisma_ozeti
 from ..okuyucular import eposta
 from ..rapor.stil import TURKIYE_SAATI
-from . import gun_karari, gun_klasoru, secim
+from . import adli_kopya, gun_karari, gun_klasoru, secim
 from .kaynak import POSTA_KAYDEDILEMEDI, Pencere, PostaBaglantisi, PostaHatasi, PostaKaynagi, PostaOgesi
 from .kok import etkin_kok
 from .pencere import arama_penceresi, ayardan
@@ -117,18 +118,23 @@ def _baslat(bag: psycopg.Connection, gun: Gun, kullanici: Kullanici, adres: str,
         ilerleme.adim(gun, "posta_yukleniyor", sira=sira, toplam=len(yuklenecek))
         _yukle(bag, gun, kullanici, adres, ayarlar, DOSYA_KAYNAGI[kaynak.tur], yol, sayac)
     karsilastirma = _karsilastir(bag, gun, kullanici, adres)
+    # T-188 klasör yarısı (ayar EKSTRE_ADI_KLASORDE, kapalı başlar): Excel'deki simgelerle AYNI belgeler, aynı görünen adla
+    # EKSTRELER/ADLI altına; asıl e-postalar değişmez (adli_kopya.py). Kapalıyken gövdede alan yok.
+    kopyalar = ({"adliKopyalar": adli_kopya.yaz(klasor.ekstreler, gomulecek_dosyalar(bag, int(karsilastirma["calisma"]["id"]))).disari()}  # type: ignore[index]
+               if ayarlar.ekstre_adi_klasorde and isinstance(karsilastirma["calisma"], dict) else {})
     govde: dict[str, object] = {
         **gun.disari(), "kaynak": kaynak.tur, "gunKlasoru": str(klasor.kok), "gondericiSayisi": len(liste),
         "pencere": {"baslangic": pencere.baslangic.isoformat(timespec="minutes"), "bitis": pencere.bitis.isoformat(timespec="minutes")},
         "epostalar": sayac.disari(), "gondericiler": _alanlar(sayac.alinan), "atlananGondericiler": _alanlar(sayac.atlanan),
-        "hatalar": [{"kod": k, "sayi": n} for k, n in sorted(sayac.hatalar.items())], "karsilastirma": karsilastirma,
+        "hatalar": [{"kod": k, "sayi": n} for k, n in sorted(sayac.hatalar.items())], "karsilastirma": karsilastirma, **kopyalar,
     }
     calisma = karsilastirma["calisma"]
     denetim.yaz(bag, "sabah_baslatildi", kullanici_id=kullanici.id, kullanici_adi=kullanici.kullanici_adi, nesne=gun.etiket, adres=adres,
                 ayrinti={**gun.denetim(), "kaynak": kaynak.tur, "pencere": govde["pencere"], "gun_klasoru": klasor.kok.name,
                          "gonderici_sayisi": len(liste),
                          "sayilar": sayac.disari(), "gondericiler": govde["gondericiler"], "atlanan_gondericiler": govde["atlananGondericiler"],
-                         "hatalar": dict(sayac.hatalar), "karsilastirma": {"durum": karsilastirma["durum"], "kod": karsilastirma["kod"],
+                         "hatalar": dict(sayac.hatalar), **{"adli_kopyalar": v for v in kopyalar.values()},
+                         "karsilastirma": {"durum": karsilastirma["durum"], "kod": karsilastirma["kod"],
                                                                             "calisma": calisma["id"] if isinstance(calisma, dict) else None}})
     bag.commit()
     gunluk.info("sabah: %s %s — %s, karşılaştırma %s", gun.etiket, kaynak.tur, sayac.disari(), karsilastirma["durum"])

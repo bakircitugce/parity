@@ -1,5 +1,6 @@
 """
-Dosya alma (T-10) — POST /api/dosyalar: günün T-Base raporu ve ekstreleri tek tek yüklenir; GET /api/dosyalar: son yüklenenler.
+Dosya alma (T-10) — POST /api/dosyalar: günün T-Base raporu ve ekstreleri tek tek yüklenir; GET /api/dosyalar: kişinin görebildiği
+şirketlerin son yüklenenleri.
 
 - Gövde ham bayttır (Content-Type: application/octet-stream); dosyanın adı `X-Dosya-Adi` başlığında, yüzde kodlu
   (Türkçe harfler bozulmasın). Bir istek = bir dosya; arayüz birden çok dosyayı sırayla gönderir.
@@ -20,6 +21,14 @@ Dosya alma (T-10) — POST /api/dosyalar: günün T-Base raporu ve ekstreleri te
 - T-Base Investment dökümü (tür `investment`) olağan dosya gibi saklanır ve güne girer; işlem mutabakatı açıkken okunur ve
   karşılaştırılır (T-42a, ayar ISLEM_MUTABAKATI; hazirlik.py) — o zaman IBAN'ları da belgenin şirketini belirler (sirketler.py).
 - Sabah tek tuş (T-135) posta kutusundan çektiği e-postaları `dosya_al` ile bu yoldan alır (kaynak 'posta' ya da 'klasor').
+- Liste (GET) şirket boyutuna öteki liste adresleri gibi uyar (T-36 ilkesi; T-186 K1, 01.11.2026; sirketler.gorunen_sirketler):
+  `?sirket=KOD` ya da `X-Sirket` söylendiyse yalnız o şirket (yetki denetimiyle), söylenmediyse kişinin görebildiği bütün şirketler
+  (yönetici: etkin hepsi); şirketi olmayan kişiye açık hata (403 sirket_atanmamis; şirket tanımlanmamışsa yöneticiye 409
+  sirket_tanimsiz). Dosya, o şirketlerden birinin gününe bağlıysa görünür (bir dosya birden çok güne / şirkete bağlı olabilir, biri
+  yeter). E-postanın kendisi güne bağlanmaz, parçaları bağlanır (ust_dosya_id): parçalarından biri görünen bir güne bağlıysa e-posta da
+  görünür — 🔴 ilk düzeltme e-postayı rol kullanıcısından gizliyordu (inceleme 01.11). Hiçbir güne (parçasıyla da) bağlı olmayan dosya
+  (günsüz yükleme, parçası güne girmemiş e-posta) yalnız yöneticiye ve yalnız şirket söylenmemişken. 🔴 Bütün şirketlerin dosya adı /
+  özeti / boyutu her role gidiyordu (inceleme 31.10). Cevap biçimi değişmedi; ekran bu adresi kullanmıyor.
 """
 
 from __future__ import annotations
@@ -184,10 +193,25 @@ def dosya_al(bag: psycopg.Connection, icerik: bytes, ad: str, gun: Gun | None, k
     return _disari(satir, tekrar=False, uyarilar=uyarilar, eposta=eposta), True
 
 
+_PARCASI_GUNDE = "EXISTS (SELECT 1 FROM dosya p JOIN gun_dosyasi g ON g.dosya_id = p.id WHERE p.ust_dosya_id = d.id{kosul})"  # e-posta: parçası güne bağlı
+_KENDISI_GUNDE = "EXISTS (SELECT 1 FROM gun_dosyasi g WHERE g.dosya_id = d.id{kosul})"
+
+
 @yonlendirici.get("/api/dosyalar")
 def dosya_listesi(
-    _: Kullanici = Depends(gecerli_kullanici), bag: psycopg.Connection = Depends(baglanti)
+    istek: Request, kullanici: Kullanici = Depends(gecerli_kullanici),
+    gorunen: list[sirketler.Sirket] = Depends(sirketler.gorunen_sirketler), bag: psycopg.Connection = Depends(baglanti),
 ) -> list[dict[str, object]]:
-    """Son yüklenen 200 dosya, yeniden eskiye (içerik olmadan)."""
-    satirlar = bag.execute(f"SELECT {_ALANLAR} FROM dosya ORDER BY yuklendi DESC, id DESC LIMIT 200").fetchall()
+    """Kişinin görebildiği son 200 dosya, yeniden eskiye (içerik olmadan). Şirket kapsamı öteki liste adresleriyle aynı yardımcıdan
+    (gorunen_sirketler: söylenen şirket ya da görebildiği hepsi). Görünen: o şirketlerden birinin gününe bağlı dosyalar (biri yeter) ve
+    parçalarından biri öyle bağlı olan e-postalar; yalnız yöneticiye, yalnız şirket söylenmemişken, ne kendisi ne parçası bir güne bağlı
+    olanlar (T-186 K1)."""
+    sirket_idleri = [s.id for s in gorunen]
+    gunsuz_dahil = kullanici.rol == "yonetici" and not sirketler.istenen_kod(istek)
+    satirlar = bag.execute(
+        f"SELECT {_ALANLAR} FROM dosya d WHERE {_KENDISI_GUNDE.format(kosul=' AND g.sirket_id = ANY(%s)')} "
+        f"OR {_PARCASI_GUNDE.format(kosul=' AND g.sirket_id = ANY(%s)')} "
+        f"OR (%s::boolean AND NOT {_KENDISI_GUNDE.format(kosul='')} AND NOT {_PARCASI_GUNDE.format(kosul='')}) "
+        "ORDER BY yuklendi DESC, id DESC LIMIT 200",
+        (sirket_idleri, sirket_idleri, gunsuz_dahil)).fetchall()
     return [_disari(s, tekrar=False) for s in satirlar]

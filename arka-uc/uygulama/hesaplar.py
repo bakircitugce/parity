@@ -15,6 +15,11 @@ ve PUT /api/hesaplar/{iban}/etkin (yalnız yönetici; T-56 Hesaplar ekranı).
   gibi; içinde ';' varsa CSV'de tırnaklı — csv modülü okur); boşsa rapor ekstrenin kaynağını yazar; kolon yoksa var olan yazı korunur.
   Ay sonu istisnası (payroll) hesapta Banka hücresi bu yazı olsa da HEP boş kalır (T-129: Tuğçe'nin 17 dosyasında 64 payroll satırının
   hepsi boş, ekstresi gelen günler dahil).
+  İsteğe bağlı DÖRT kolon için tek kural (T-186 K4, 01.11.2026): kolon başlıkta YOKSA var olan değer korunur; VARSA hücre ne diyorsa
+  o yazılır — boş hücre hesap_no kimliklerini siler, posta_gondericisi'ni boşaltır, standart_banka_yazisi'ni temizler, ay sonu
+  işaretini kaldırır. 🔴 Eski 9 kolonlu liste yeniden yüklenince hesap numaraları ve gönderen adresleri sessizce siliniyordu (inceleme
+  31.10): IBAN'sız ekstre hesaba bağlanmaz, sabah toplama "e-posta bulundu" diyemezdi. Denetim kaydının ayrıntısı dosyadaki kolon
+  adlarını da yazar (`kolonlar`): destekte hangi kolonların geldiği, hangilerinin korunduğu görülsün.
 - Hepsi ya da hiçbiri: bir satır bile geçersizse (IBAN sağlaması, para birimi, eksik kolon) hiçbir şey yazılmaz;
   hatalı satırlar numaralarıyla döner. Şirket ve banka koduyla, hesap IBAN'la eşleşir: varsa güncellenir, yoksa eklenir.
 - Listede olmayan hesap silinmez (geçmiş sonuçlar ona bağlı); kapatmak ayrı iştir. Aktarma denetim kaydına yazılır.
@@ -50,6 +55,7 @@ KOLONLAR = ("kod", "sirket_kodu", "sirket", "banka_kodu", "banka", "iban", "para
 # İsteğe bağlı kolonlar (herhangi biri, zorunlu kolonlardan sonra): hesap_no — bankanın ekstrede yazdığı IBAN dışı hesap kimliği
 # (QNB/HSBC MT940 :25:, T-48); posta_gondericisi — bankanın ekstre gönderen e-posta adresi ya da alan adı (T-33 ek, Tuğçe'nin
 # 28.09 listesi): sabah toplama "e-posta bulundu"yu gönderen adresinin içinde küçük harfle arar. Birden çok yazım "|" ile.
+# İkisi de kolon YOKSA korunur, VARSA yazılır (boş hücre siler / boşaltır) — T-186 K4: aşağıdaki ay_sonu_istisnasi deseniyle aynı.
 # ay_sonu_istisnasi — "evet" yazılan hesap (payroll gibi ekstresi gelmeyen) ay sonu kapanışını engellemez (T-114, Tuğçe 30.09) —
 # T-174 / T-175: T-Base ile SAP'ı tutmuyorsa (farklı ya da biri boş) engeller;
 # boş ya da "hayır" olağan hesap. Kolon başlıkta YOKSA var olan işaretler korunur (kullanıcı alıştığı kolonsuz listeyi yeniden
@@ -109,12 +115,21 @@ def _tablodan_csv(icerik: bytes) -> str:
     return cikti.getvalue()
 
 
-def _satirlari_denetle(metin: str) -> list[dict[str, str]]:
-    okuyucu = csv.DictReader(io.StringIO(metin), delimiter=";")
-    basliklar = tuple(k.strip() for k in (okuyucu.fieldnames or []))
+def _basliklar(metin: str) -> tuple[str, ...]:
+    """Başlık satırı (kırpılmış): zorunlu kolonlar sırasıyla başta, ardından isteğe bağlı kolonlar (her biri en çok bir kez); değilse
+    422. Denetim kaydı da bunu yazar: destekte "hangi kolonlar geldi, hangileri korundu" görülsün (T-186 K4)."""
+    basliklar = tuple(k.strip() for k in (next(csv.reader(io.StringIO(metin), delimiter=";"), None) or []))
     ekler = basliklar[len(KOLONLAR):]
     if basliklar[:len(KOLONLAR)] != KOLONLAR or any(k not in SECMELI_KOLONLAR for k in ekler) or len(set(ekler)) != len(ekler):
         raise UygulamaHatasi(422, "hesap_listesi_gecersiz", "Başlık şu olmalı: " + ";".join(KOLONLAR) + " (isteğe bağlı: ;" + ";".join(SECMELI_KOLONLAR) + ")")
+    return basliklar
+
+
+def _satirlari_denetle(metin: str) -> list[dict[str, str]]:
+    """Satırları okur ve denetler (hepsi ya da hiçbiri). İsteğe bağlı kolon başlıkta YOKSA satırda değeri None'dır (hesap_no için
+    `hesap_no_yazimlari` None): ice_aktar var olanı korur. VARSA hücre ne diyorsa o; boş hücre siler / boşaltır (T-186 K4)."""
+    basliklar = _basliklar(metin)
+    okuyucu = csv.DictReader(io.StringIO(metin), delimiter=";")
     satirlar, hatalar = [], []
     for sira, satir in enumerate(okuyucu, start=2):
         s = {k.strip(): (v or "").strip() for k, v in satir.items() if k}
@@ -136,11 +151,16 @@ def _satirlari_denetle(metin: str) -> list[dict[str, str]]:
                 hatalar.append(f"satır {sira}: standart_banka_yazisi '=' ile başlayamaz (Excel'de formül olur)")
         else:
             s["standart_banka_yazisi"] = None  # type: ignore[assignment]  # kolon yok: var olan yazı korunur (COALESCE, ice_aktar)
-        gondericiler = [g.strip().lower() for g in s["posta_gondericisi"].split("|") if g.strip()]
-        if any(" " in g or "." not in g for g in gondericiler):
-            hatalar.append(f"satır {sira}: posta göndericisi geçersiz (e-posta adresi ya da alan adı, boşluksuz)")
-        s["posta_gondericisi"] = "|".join(gondericiler)
-        s["hesap_no_yazimlari"] = sorted({normalle(p) for p in s["hesap_no"].split("|") if p.strip()})  # type: ignore[assignment]
+        if "posta_gondericisi" in basliklar:
+            gondericiler = [g.strip().lower() for g in s["posta_gondericisi"].split("|") if g.strip()]
+            if any(" " in g or "." not in g for g in gondericiler):
+                hatalar.append(f"satır {sira}: posta göndericisi geçersiz (e-posta adresi ya da alan adı, boşluksuz)")
+            s["posta_gondericisi"] = "|".join(gondericiler)
+        else:
+            s["posta_gondericisi"] = None  # type: ignore[assignment]  # kolon yok: var olan gönderici korunur (COALESCE, ice_aktar)
+        # hesap_no (T-48): kolon VARSA listedeki yazımlar kimlik satırlarını bütünüyle belirler (boş hücre siler); YOKSA None → dokunulmaz
+        s["hesap_no_yazimlari"] = (sorted({normalle(p) for p in s["hesap_no"].split("|") if p.strip()})  # type: ignore[assignment]
+                                   if "hesap_no" in basliklar else None)
         try:
             s["iban"] = iban.dogrula(s["iban"])
         except iban.IbanHatasi as hata:
@@ -172,23 +192,27 @@ def ice_aktar(istek: Request, icerik: bytes | None = Body(default=None, media_ty
                              (s["sirket_kodu"].upper(), s["sirket"])).fetchone()[0]
         banka = bag.execute("INSERT INTO banka (kod, ad) VALUES (%s, %s) ON CONFLICT (kod) DO UPDATE SET ad = EXCLUDED.ad RETURNING id",
                             (s["banka_kodu"].upper(), s["banka"])).fetchone()[0]
+        gonderici = None if s["posta_gondericisi"] is None else s["posta_gondericisi"][:500]  # None = kolon yok: koru (T-186 K4)
         yeni = bag.execute(
             "INSERT INTO hesap (sirket_id, banka_id, iban, para_birimi, okuyucu, aciklama, kisa_ad, posta_gondericisi, ay_sonu_istisnasi, "
-            "standart_banka_yazisi) VALUES (%s, %s, %s, %s, %s, %s, %s, %s, COALESCE(%s::boolean, false), COALESCE(%s::text, '')) "
+            "standart_banka_yazisi) VALUES (%s, %s, %s, %s, %s, %s, %s, COALESCE(%s::text, ''), COALESCE(%s::boolean, false), COALESCE(%s::text, '')) "
             "ON CONFLICT (iban) DO UPDATE SET sirket_id = EXCLUDED.sirket_id, banka_id = EXCLUDED.banka_id, para_birimi = EXCLUDED.para_birimi, "
-            "okuyucu = EXCLUDED.okuyucu, aciklama = EXCLUDED.aciklama, kisa_ad = EXCLUDED.kisa_ad, posta_gondericisi = EXCLUDED.posta_gondericisi, "
+            "okuyucu = EXCLUDED.okuyucu, aciklama = EXCLUDED.aciklama, kisa_ad = EXCLUDED.kisa_ad, "
+            "posta_gondericisi = COALESCE(%s::text, hesap.posta_gondericisi), "  # NULL = kolon yok: koru (T-186 K4)
             "ay_sonu_istisnasi = COALESCE(%s::boolean, hesap.ay_sonu_istisnasi), "  # NULL = kolon yok: koru
             "standart_banka_yazisi = COALESCE(%s::text, hesap.standart_banka_yazisi), etkin = true RETURNING (xmax = 0)",
-            (sirket, banka, s["iban"], s["para_birimi"], s["okuyucu"], s["aciklama"][:500], s["kod"][:60], s["posta_gondericisi"][:500],
-             s["ay_sonu_istisnasi"], s["standart_banka_yazisi"], s["ay_sonu_istisnasi"], s["standart_banka_yazisi"])).fetchone()[0]
+            (sirket, banka, s["iban"], s["para_birimi"], s["okuyucu"], s["aciklama"][:500], s["kod"][:60], gonderici,
+             s["ay_sonu_istisnasi"], s["standart_banka_yazisi"], gonderici, s["ay_sonu_istisnasi"], s["standart_banka_yazisi"])).fetchone()[0]
         eklenen, guncellenen = (eklenen + 1, guncellenen) if yeni else (eklenen, guncellenen + 1)
-        # Hesap kimlikleri (T-48): listedeki yazımlar hesabın kimlik satırlarını bütünüyle belirler (eski yazım listeden düşerse silinir)
-        hesap_id = bag.execute("SELECT id FROM hesap WHERE iban = %s", (s["iban"],)).fetchone()[0]
-        bag.execute("DELETE FROM hesap_kimligi WHERE hesap_id = %s AND tur = 'hesap_no'", (hesap_id,))
-        for yazim in s["hesap_no_yazimlari"]:
-            bag.execute("INSERT INTO hesap_kimligi (hesap_id, tur, deger) VALUES (%s, 'hesap_no', %s)", (hesap_id, yazim))
+        # Hesap kimlikleri (T-48): kolon VARSA listedeki yazımlar hesabın kimlik satırlarını bütünüyle belirler (eski yazım listeden
+        # düşerse silinir); kolon YOKSA (None) var olan kimliklere dokunulmaz (T-186 K4)
+        if s["hesap_no_yazimlari"] is not None:
+            hesap_id = bag.execute("SELECT id FROM hesap WHERE iban = %s", (s["iban"],)).fetchone()[0]
+            bag.execute("DELETE FROM hesap_kimligi WHERE hesap_id = %s AND tur = 'hesap_no'", (hesap_id,))
+            for yazim in s["hesap_no_yazimlari"]:
+                bag.execute("INSERT INTO hesap_kimligi (hesap_id, tur, deger) VALUES (%s, 'hesap_no', %s)", (hesap_id, yazim))
     denetim.yaz(bag, "hesap_listesi_aktarildi", kullanici_id=kullanici.id, kullanici_adi=kullanici.kullanici_adi, nesne="hesap",
-                ayrinti={"eklenen": eklenen, "guncellenen": guncellenen}, adres=istemci_adresi(istek))
+                ayrinti={"eklenen": eklenen, "guncellenen": guncellenen, "kolonlar": list(_basliklar(metin))}, adres=istemci_adresi(istek))
     yenilenen = yeniden_hesapla(bag, "hesap listesi değişti", kullanici, istemci_adresi(istek))
     bag.commit()
     return {"eklenen": eklenen, "guncellenen": guncellenen, "yenidenHesaplanan": len(yenilenen)}

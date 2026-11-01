@@ -56,6 +56,35 @@ class Ayarlar:
     # özetinde de kısa ek). Yeni özellik KAPALI başlar (AGENTS kural 8): kapalıyken sonuç gövdeleri ve özet bugünküyle birebir aynı
     # (mutabakat/tekrar_fark_govde.py). Göç gerekmez.
     tekrar_eden_fark: bool = False
+    # T-196 en son ekstre: aynı gün aynı hesaba birden çok ekstre gelirse e-posta gönderim zamanı en geç olan önerilir; aynı kapanışta
+    # kendiliğinden esas alınır, farklı kapanışta insan onaylar (mutabakat/en_son_ekstre.py). Yeni özellik KAPALI başlar (AGENTS kural 8):
+    # kapalıyken çalıştırma ve okuma gövdeleri bugünküyle birebir aynı. Göç gerekmez.
+    en_son_ekstre: bool = False
+    # T-188 klasör yarısı: sabah tek tuştan sonra Excel'e gömülen ekstrelerin görünen adlı kopyaları gün klasöründe EKSTRELER/ADLI
+    # (sabah/adli_kopya.py). Yeni özellik KAPALI başlar (AGENTS kural 8): kapalıyken klasöre hiçbir şey yazılmaz, gövdede alan yok.
+    ekstre_adi_klasorde: bool = False
+    # T-197 hazine talimatları: günün talimat dosyaları (e-imza zarfı / PDF) okunur, T-Base vadeli satırlarıyla alan alan
+    # karşılaştırılır (talimat/). İşlem mutabakatı (ISLEM_MUTABAKATI) açık olmalı. Yeni özellik KAPALI başlar (AGENTS kural 8):
+    # kapalıyken talimat dosyası tanınır ama okunmaz, sonuç gövdelerinde alan yok.
+    talimat_kontrolu: bool = False
+    # T-42c döviz listesi: T-Base'in "<ggaayyyy> FX.xls" dökümü okunur, satırları işlem kartının döviz bölümünde ve FX (Döviz)
+    # sayfasında; TALIMAT_KONTROLU da açıksa döviz talimatıyla karşılaştırılır. İşlem mutabakatı açık olmalı. Yeni özellik KAPALI
+    # başlar (AGENTS kural 8): kapalıyken liste tanınır ama okunmaz, döviz bölümü bugünkü gibi yalnız beyandır.
+    doviz_listesi: bool = False
+    # T-194 yönetici özeti: Sonuç adımında yöneticiye tek sayfalık özet e-postasının TASLAĞI (.eml; günün özeti + hesap tablosu + işlem
+    # cümlesi + onay zinciri; ek: standart Excel). Parity e-posta göndermez. Alıcılar virgülle (boşsa taslak alıcısız). Yeni özellik
+    # KAPALI başlar (AGENTS kural 8): kapalıyken adres 404, gün gövdesinde alan yok.
+    yonetici_ozeti: bool = False
+    yonetici_ozeti_alicilar: str = ""
+    # T-200 gün sonu hatırlatması (Tuğçe 10.10 "17:00 hatırlatma"; Mehmet 01.11.2026): kesim saatinden (Ayarlar → kesim saati) sonra, bugün
+    # iş günüyse, bir önceki mutabakat günü kapanmamış şirketler ekranın üstünde şeritle hatırlatılır (mutabakat/hatirlatma_api.py). Yeni
+    # özellik KAPALI başlar (AGENTS kural 8): kapalıyken adres {"acik": false}, oturum gövdesinde alan yok, ekran hiç sormaz.
+    gun_sonu_hatirlatmasi: bool = False
+    # T-201 talimat klasörü (Tuğçe 01.11 §4/§6/§7; Mehmet 01.11.2026): hazine talimatlarının durduğu klasörün yolu (ağ paylaşımı olabilir).
+    # Doluysa Yükle adımında "Talimatları klasörden al": adında _IN_ / _FX_ geçen ve tarihi günün listesindeki valör / işlem tarihine (+2
+    # gün) uyan dosyalar açılır, şirketin unvanı geçenler güne eklenir (mutabakat/talimat_toplama.py). TALIMAT_KONTROLU açık olmalı. Boş =
+    # KAPALI (AGENTS kural 8): kapalıyken uç 404, oturum gövdesinde alan yok, ekranda kart yok.
+    talimat_klasoru: str = ""
     # T-135 sabah tek tuş: "Mutabakata başla" — günün banka e-postaları posta kaynağından (Outlook ya da klasör) çekilir, gün klasörüne
     # (ggaayyyy/EKSTRELER) kaydedilir, güne yüklenir ve karşılaştırılır (sabah/ paketi). Yeni özellik KAPALI başlar (AGENTS kural 8):
     # kapalıyken uç yok (404), oturum gövdesi bugünküyle birebir aynı, ekranda düğme yok. Kesin bilinmeyen her şey ayardır; Tuğçe'nin
@@ -87,6 +116,14 @@ def _tam_sayi(kaynak: Mapping[str, str], ad: str, varsayilan: int, en_az: int, e
     if not ham.isdigit() or not en_az <= int(ham) <= en_cok:
         raise AyarEksik(f"{ad} geçersiz: {en_az}–{en_cok} arası tam sayı olmalı")
     return int(ham)
+
+
+def _talimat_klasoru(kaynak: Mapping[str, str]) -> str:
+    """T-201: TALIMAT_KLASORU yalnız talimat kontrolü açıkken anlamlı — klasörden alınan talimat okunmayacaksa ayar yanlış kurulmuştur."""
+    yol = kaynak.get("TALIMAT_KLASORU", "").strip()
+    if yol and not _evet_hayir(kaynak, "TALIMAT_KONTROLU", False):
+        raise AyarEksik("TALIMAT_KLASORU verilmişse TALIMAT_KONTROLU açık olmalı (klasörden alınan talimatlar okunur, karşılaştırılır)")
+    return yol
 
 
 def _evet_hayir(kaynak: Mapping[str, str], ad: str, varsayilan: bool) -> bool:
@@ -160,5 +197,13 @@ def ayarlari_oku(ortam: Mapping[str, str] | None = None) -> Ayarlar:
         fotograf_zorunlu=_evet_hayir(kaynak, "FOTOGRAF_ZORUNLU", False),
         kaynak_gosterimi=_evet_hayir(kaynak, "KAYNAK_GOSTERIMI", False),
         tekrar_eden_fark=_evet_hayir(kaynak, "TEKRAR_EDEN_FARK", False),
+        en_son_ekstre=_evet_hayir(kaynak, "EN_SON_EKSTRE", False),
+        ekstre_adi_klasorde=_evet_hayir(kaynak, "EKSTRE_ADI_KLASORDE", False),
+        talimat_kontrolu=_evet_hayir(kaynak, "TALIMAT_KONTROLU", False),
+        doviz_listesi=_evet_hayir(kaynak, "DOVIZ_LISTESI", False),
+        yonetici_ozeti=_evet_hayir(kaynak, "YONETICI_OZETI", False),
+        yonetici_ozeti_alicilar=kaynak.get("YONETICI_OZETI_ALICILAR", "").strip(),
+        gun_sonu_hatirlatmasi=_evet_hayir(kaynak, "GUN_SONU_HATIRLATMASI", False),
+        talimat_klasoru=_talimat_klasoru(kaynak),
         **_sabah_ayarlari(kaynak),  # type: ignore[arg-type]
     )

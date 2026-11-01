@@ -35,9 +35,9 @@ from .tekrar_fark_govde import acik_mi as tekrar_acik_mi, satirlara_ekle as tekr
 yonlendirici = APIRouter()
 
 
-@yonlendirici.get("/api/gunler/{tarih}/ozet")
-def gunun_ozeti(istek: Request, dil: str = "tr", gun: Gun = Depends(gunu_coz), _: Kullanici = Depends(gecerli_kullanici),
-                bag: psycopg.Connection = Depends(baglanti)) -> dict[str, object]:
+def ozet_girdileri(istek: Request, bag: psycopg.Connection, gun: Gun, dil: str) -> tuple[int, str, list[dict[str, object]], list[dict[str, object]]]:
+    """(çalıştırma no, özet metni, sonuç satırları, uyarılar) — ekranın gördüğü kaynaklardan; T-194 yönetici özeti de buradan kurulur.
+    Günün geçerli çalıştırması yoksa 404 calisma_yok."""
     ozet = calisma_ozeti(bag, gun)
     if ozet is None:
         raise UygulamaHatasi(404, "calisma_yok", "Bu gün için henüz mutabakat çalıştırılmadı")
@@ -50,4 +50,11 @@ def gunun_ozeti(istek: Request, dil: str = "tr", gun: Gun = Depends(gunu_coz), _
     metin = ozet_metni(gun.tarih, gun.sirket_kodu, satirlar, uyarilar,  # type: ignore[arg-type]
                        ay_sonu=bool(ay_sonu["aySonu"]), acik_hesap=ay_sonu["aySonuAcikHesap"],  # type: ignore[arg-type]
                        islem=ay_sonu_islem_alanlari(bag, gun), dil=dil)  # T-107: kapalıyken boş, özet bugünkü gibi
-    return {**gun.disari(), "calisma": calisma, "metin": metin["metin"]}
+    return calisma, str(metin["metin"]), satirlar, list(uyarilar)  # type: ignore[arg-type]
+
+
+@yonlendirici.get("/api/gunler/{tarih}/ozet")
+def gunun_ozeti(istek: Request, dil: str = "tr", gun: Gun = Depends(gunu_coz), _: Kullanici = Depends(gecerli_kullanici),
+                bag: psycopg.Connection = Depends(baglanti)) -> dict[str, object]:
+    calisma, metin, _, _ = ozet_girdileri(istek, bag, gun, dil_sec(dil))
+    return {**gun.disari(), "calisma": calisma, "metin": metin}

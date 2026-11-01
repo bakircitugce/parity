@@ -32,20 +32,28 @@ Günün mutabakatını çalıştırma (T-15) — günün dosyaları → okuma �
 
 from __future__ import annotations
 
+import logging
 from dataclasses import replace
 
 import psycopg
 
-from .. import denetim, ilerleme, islem_ayari
+from .. import denetim, doviz_ayari, en_son_ekstre_ayari, ilerleme, islem_ayari, talimat_ayari
 from ..kullanicilar import Kullanici
 from . import saklama
+from .en_son_ekstre import UYARI_KODU, belge_zamanlari, otomatik_secim
 from .gun import Gun
 from .gun_durumu import calismayi_bozar, gun_kapali_mi, gunu_kilitle
-from .islem_adimi import vadeli_adimi
+from .doviz_adimi import doviz_adimi
+from .islem_adimi import talimat_adimi, vadeli_adimi
+from .islem_saklama import doviz_sakla, gunun_talimatlari, talimatlari_sakla
+from .sirket_adi import sirket_adi
 from .islem_saklama import sakla as islemleri_sakla
 from .kapsam import KapsamHatasi, Uyari, baska_sirketin_satirlari_uyarisi, eslesmeyen_uyarisi, kapsam_kur
 from .karsilastirma import GunSonucu, karsilastir
 from .okuma import gunu_oku
+
+
+_logger = logging.getLogger("parity.calistirma")
 
 
 def calistir(bag: psycopg.Connection, gun: Gun, kullanici: Kullanici, adres: str = "",
@@ -68,13 +76,18 @@ def _calistir(bag: psycopg.Connection, gun: Gun, kullanici: Kullanici, adres: st
     islem = islem_ayari.acik_mi()  # T-42a: bir kez okunur, okumaya da verilir (dosya başı)
     okuma = gunu_oku(bag, gun, islem_listesi=islem)
     raporlar, belgeler = okuma.raporlar(), okuma.belgeler()
-    secim = dict(bag.execute("SELECT iban, dosya_id FROM gun_secimi WHERE sirket_id = %s AND tarih = %s", (gun.sirket_id, gun.tarih)).fetchall())
+    insan = dict(bag.execute("SELECT iban, dosya_id FROM gun_secimi WHERE sirket_id = %s AND tarih = %s", (gun.sirket_id, gun.tarih)).fetchall())
     tarih = gun.tarih
+    # T-196 (EN_SON_EKSTRE açıkken): aynı kapanışlı çatışmada en son gönderilen kendiliğinden esas alınır; insanın seçimi önde.
+    # Kapalıyken `otomatik` boş: bugünkü yol (en_son_ekstre.py dosya başı).
+    otomatik = (otomatik_secim(okuma, tarih, belge_zamanlari(bag, [d for d, _, _ in belgeler]), insan)
+                if en_son_ekstre_ayari.acik_mi() else {})
+    secim = {**otomatik, **insan}
     disarida = [b for d, _, b in belgeler if b.ekstre.iban in secim and b.ekstre.tarih == tarih and d != secim[b.ekstre.iban]]
     # Öteki şirketlerin hesapları karşılaştırmaya girmez; uyarı olarak görünür (T-36)
     baskasinin = saklama.baska_sirketlerin_hesaplari(bag, gun.sirket_id)
     baska_belgeler = [b for _, _, b in belgeler if b.ekstre.iban in baskasinin and b not in disarida]
-    uyarilar = [Uyari("secimle_disarida", f"{b.dosya} ({b.ekstre.iban})") for b in disarida]
+    uyarilar = [Uyari(UYARI_KODU if b.ekstre.iban in otomatik else "secimle_disarida", f"{b.dosya} ({b.ekstre.iban})") for b in disarida]
     uyarilar += [Uyari("baska_sirketin_hesabi", f"{b.dosya} ({b.ekstre.iban} → {baskasinin[b.ekstre.iban]})") for b in baska_belgeler]
     # T-48: hesaba bağlanamayan ekstre (hesap no listede yok ya da birden çok hesaba düşüyor) karşılaştırmaya girmez, insana düşer.
     # Bu iki uyarının ayrıntısı kalıp + değerle kurulur: İngilizce ekranda ve raporda Türkçe parça kalmasın (T-96, kapsam.Uyari)
@@ -96,6 +109,14 @@ def _calistir(bag: psycopg.Connection, gun: Gun, kullanici: Kullanici, adres: st
     vadeli = vadeli_adimi(okuma.islem_listeleri(), sonuc, baskasinin) if islem else None  # AYNI GunSonucu (yatirim.py)
     if vadeli is not None:
         sonuc = replace(sonuc, uyarilar=sonuc.uyarilar + vadeli.uyarilar)
+    # T-197 (TALIMAT_KONTROLU açıkken; vadeli adımı varken): günün talimatları okunur, vadeli satırlarıyla eşleştirilir; kapalıyken yok
+    doviz = doviz_adimi(okuma.doviz_listeleri()) if vadeli is not None and doviz_ayari.acik_mi() else None  # T-42c (DOVIZ_LISTESI açıkken)
+    if doviz is not None:
+        sonuc = replace(sonuc, uyarilar=sonuc.uyarilar + doviz.uyarilar)
+    talimat = (talimat_adimi(gunun_talimatlari(bag, gun), vadeli, doviz, unvan=_sirket_adi(bag, gun))
+               if vadeli is not None and talimat_ayari.acik_mi() else None)
+    if talimat is not None:
+        sonuc = replace(sonuc, uyarilar=sonuc.uyarilar + talimat.uyarilar)
     ilerleme.adim(gun, "kaydediliyor", hesap=len(hesaplar))
 
     hesap_no = {h.iban: h.kimlik for h in hesaplar if h.kimlik is not None}
@@ -107,12 +128,20 @@ def _calistir(bag: psycopg.Connection, gun: Gun, kullanici: Kullanici, adres: st
     calisma = saklama.calismayi_kaydet(bag, gun, sonuc, ayar, okuma.ozetler(), kullanici.id, rapor_no, ekstre_no, neden,
                                        baslatan_ad_soyad=kullanici.ad_soyad)  # T-89: rapor çalıştıranı o anki adıyla yazar
     if vadeli is not None:
-        islemleri_sakla(bag, calisma, vadeli, ekstre_no)
+        satir_no = islemleri_sakla(bag, calisma, vadeli, ekstre_no)
+        doviz_no = doviz_sakla(bag, calisma, doviz) if doviz is not None else {}
+        if talimat is not None:
+            talimatlari_sakla(bag, calisma, talimat, satir_no, doviz_no)
     denetim.yaz(bag, "mutabakat_calistirildi", kullanici_id=kullanici.id, kullanici_adi=kullanici.kullanici_adi, nesne=f"calisma:{calisma}",
                 ayrinti={**gun.denetim(), "rapor": rapor_ad, "dosya_sayisi": len(okuma.dosyalar), "sayilar": sonuc.sayilar(), "ayarlar": ayar,
-                         **({"islem_sayilari": {"vadeli": vadeli.sayilar()}} if vadeli is not None else {})},
+                         **({"islem_sayilari": {"vadeli": vadeli.sayilar(), **({"doviz": doviz.sayilar()} if doviz is not None else {})}}
+                            if vadeli is not None else {}),
+                         **({"talimat_sayilari": talimat.sayilar()} if talimat is not None else {})},
                 adres=adres)
     return calisma, sonuc
+
+
+_sirket_adi = sirket_adi  # T-197 unvan kontrolünün adı; tek kaynak mutabakat/sirket_adi.py (T-201 klasörden alma da onu kullanır)
 
 
 def _gecerli_gunler(bag: psycopg.Connection, kosul: str = "", parametreler: tuple = ()) -> list[Gun]:

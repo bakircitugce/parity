@@ -39,21 +39,30 @@ UYARI = {  # bilinmeyen tür raporda kodunun kendisiyle görünür (kanıt belge
     # T-42: birden_cok_islem_listesi — güne birden çok vadeli listesi (mutabakat/islem_adimi.py); ekranın adıyla aynı
     "tr": {"listede_olmayan_hesap": "Listede olmayan hesap", "okunamayan_dosya": "Okunamayan dosya",
            "rapor_satiri_okunamadi": "Raporun okunamayan satırı", "rapor_baska_gun": "Başka güne ait rapor",
-           "secimle_disarida": "Seçimle dışarıda kalan belge", "baska_sirketin_hesabi": "Başka şirketin hesabı (dışarıda)",
+           "secimle_disarida": "Seçimle dışarıda kalan belge", "en_son_ekstre_disarida": "En son gönderilen esas alındı; dışarıda kalan belge", "talimat_okunamadi": "Okunamayan talimat", "talimat_satirsiz": "T-Base'de karşılığı olmayan talimat", "talimat_tutmuyor": "Talimatla tutmayan mevduat", "talimat_birden_cok": "Birden çok talimatı olan mevduat", "talimat_unvan": "Talimatta şirketin unvanı geçmiyor", "talimat_paylasilan": "Aynı talimat birden çok satıra bağlandı", "baska_sirketin_hesabi": "Başka şirketin hesabı (dışarıda)",
            "hesap_eslesmedi": "Hesaba bağlanamayan ekstre", "birden_cok_islem_listesi": "Birden çok vadeli listesi (karşılaştırılmadı)",
            "hesap_okunamadi": "Belgede okunamayan hesap (öteki hesaplar okundu)"},  # T-122
     "en": {"listede_olmayan_hesap": "Account not in the list", "okunamayan_dosya": "Unreadable file",
            "rapor_satiri_okunamadi": "Unreadable report row", "rapor_baska_gun": "Report for another day",
-           "secimle_disarida": "Statement left out by choice", "baska_sirketin_hesabi": "Another company's account (left out)",
+           "secimle_disarida": "Statement left out by choice", "en_son_ekstre_disarida": "Latest statement used; statement left out", "talimat_okunamadi": "Instruction could not be read", "talimat_satirsiz": "Instruction with no T-Base row", "talimat_tutmuyor": "Deposit differing from its instruction", "talimat_birden_cok": "Deposit with more than one instruction", "talimat_unvan": "Instruction does not carry the company name", "talimat_paylasilan": "Same instruction linked to several rows", "baska_sirketin_hesabi": "Another company's account (left out)",
            "hesap_eslesmedi": "Statement not matched to an account",
            "birden_cok_islem_listesi": "More than one investment list (not compared)",
            "hesap_okunamadi": "Unreadable account in file (other accounts read)"},
 }
 DOSYA_TURU = {  # T-98: Investment dökümü güne yüklenir; T-42: adı ne olduğunu söyler (T-Base'in vadeli listesi; tür kodu "investment" kalır)
     "tr": {"tbase_raporu": "T-Base raporu", "ekstre": "Ekstre", "eposta": "E-posta", "investment": "T-Base vadeli listesi",
-           "bilinmiyor": "Tanınmadı"},
+           "doviz_listesi": "T-Base döviz listesi", "talimat": "Hazine talimatı", "bilinmiyor": "Tanınmadı"},  # T-42c, T-197
     "en": {"tbase_raporu": "T-Base report", "ekstre": "Statement", "eposta": "E-mail", "investment": "T-Base investment list",
-           "bilinmiyor": "Not recognised"},
+           "doviz_listesi": "T-Base FX list", "talimat": "Treasury instruction", "bilinmiyor": "Not recognised"},
+}
+# T-187: Dosyalar sayfasının "Standart Excel'de" sütunu — dosya standart Excel'e nasıl girdi (rapor/veri._gomme_secimi'nin kodu). Kararın
+# kendisi sessiz kalmasın diye: "eposta_yerine" = e-postada bu çalıştırmada kullanılmayan ek vardı, e-posta değil yalnız bu ek gömüldü.
+GOMME = {
+    "tr": {"kendisi": "Gömüldü", "epostasiyla": "E-postasıyla gömüldü",
+           "eposta_yerine": "E-posta yerine bu ek gömüldü: e-postanın öteki ekleri bu çalıştırmada kullanılmadı", "gomulmedi": "Gömülmedi"},
+    "en": {"kendisi": "Embedded", "epostasiyla": "Embedded with its e-mail",
+           "eposta_yerine": "Attachment embedded instead of its e-mail: the e-mail's other attachments were not used in this run",
+           "gomulmedi": "Not embedded"},
 }
 
 METIN = {
@@ -72,7 +81,8 @@ METIN = {
         "banka": "Banka kapanış", "f_bs": "Banka − SAP", "f_bt": "Banka − T-Base", "f_ts": "T-Base − SAP", "tutmayan": "Tutmayan",
         "neden": "Neden", "rapor_satiri": "Rapor satırı", "ekstre": "Ekstre dosyası", "hucre": "Kapanış hücresi",
         "ad": "Dosya", "bicim": "Biçim", "boyut": "Boyut (bayt)", "ozet_sha": "SHA-256 özeti", "eklendi": "Güne eklendi",
-        "yukleyen": "Yükleyen", "yok": "—", "istekle": "Mail ile talep ediliyor", "toplam_pb": "Toplam {pb}",
+        "yukleyen": "Yükleyen", "gorunen_ad": "Görünen ad", "standart_excel": "Standart Excel'de", "yok": "—",
+        "istekle": "Mail ile talep ediliyor", "toplam_pb": "Toplam {pb}",
         "bilgiler": "Gün bilgileri", "calisma_zamani": "Çalıştırma zamanı",
         # yazdırma üst/alt bilgisi (&P sayfa no, &N sayfa sayısı: Excel'in kendi kodları)
         "sayfa_no": "Sayfa &P / &N", "alt_bilgi": "Parity · Yalnız iç kullanım",
@@ -97,7 +107,8 @@ METIN = {
         "banka": "Bank closing", "f_bs": "Bank − SAP", "f_bt": "Bank − T-Base", "f_ts": "T-Base − SAP", "tutmayan": "Differing side",
         "neden": "Reason", "rapor_satiri": "Report row", "ekstre": "Statement file", "hucre": "Closing cell",
         "ad": "File", "bicim": "Format", "boyut": "Size (bytes)", "ozet_sha": "SHA-256 hash", "eklendi": "Added to day",
-        "yukleyen": "Uploaded by", "yok": "—", "istekle": "Requested by e-mail", "toplam_pb": "Total {pb}",
+        "yukleyen": "Uploaded by", "gorunen_ad": "Display name", "standart_excel": "In standard Excel", "yok": "—",
+        "istekle": "Requested by e-mail", "toplam_pb": "Total {pb}",
         "bilgiler": "Day details", "calisma_zamani": "Run time",
         "sayfa_no": "Page &P of &N", "alt_bilgi": "Parity · Internal use only",
         "kaynak_basligi": "Bank (source)",

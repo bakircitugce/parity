@@ -39,8 +39,9 @@ def _html(paragraflar: Sequence[str], basliklar: Sequence[str], satirlar: Sequen
 
 
 def taslak_yaz(konu: str, paragraflar: Sequence[str], basliklar: Sequence[str], satirlar: Sequence[Sequence[str]],
-               kapanis: Sequence[str], alicilar: Sequence[str] = ()) -> bytes:
-    """Taslağın .eml baytları: konu, tablodan önceki paragraflar, tablo (başlık + satırlar), tablodan sonraki satırlar (kapanış, imza)."""
+               kapanis: Sequence[str], alicilar: Sequence[str] = (), ekler: Sequence[tuple[str, bytes, str]] = ()) -> bytes:
+    """Taslağın .eml baytları: konu, tablodan önceki paragraflar, tablo (başlık + satırlar), tablodan sonraki satırlar (kapanış, imza).
+    `ekler`: (dosya adı, içerik, MIME türü) — varsa ileti multipart/mixed olur (T-194: günün standart Excel'i); sınırlar yine içerikten."""
     duz = _duz_metin(paragraflar, basliklar, satirlar, kapanis)
     html = _html(paragraflar, basliklar, satirlar, kapanis)
     ileti = EmailMessage(policy=policy.SMTP)
@@ -51,4 +52,9 @@ def taslak_yaz(konu: str, paragraflar: Sequence[str], basliklar: Sequence[str], 
     ileti.set_content(duz, subtype="plain", charset="utf-8", cte="quoted-printable")
     ileti.add_alternative(html, subtype="html", charset="utf-8", cte="quoted-printable")
     ileti.set_boundary("=_parity_" + hashlib.sha256((duz + html).encode("utf-8")).hexdigest()[:32])
+    for ad, icerik, tur in ekler:
+        ana, _, alt = tur.partition("/")
+        ileti.add_attachment(icerik, maintype=ana, subtype=alt or "octet-stream", filename=ad)
+    if ekler:  # dış sınır (mixed) da içerikten: aynı taslak → aynı baytlar
+        ileti.set_boundary("=_parity_ek_" + hashlib.sha256(b"".join(icerik for _, icerik, _ in ekler) + duz.encode("utf-8")).hexdigest()[:32])
     return ileti.as_bytes(policy=policy.SMTP)

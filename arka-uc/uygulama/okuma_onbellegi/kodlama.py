@@ -1,10 +1,11 @@
 """
 Saf okumanın (saf.SafOkuma) kayıt biçimi (T-58) — JSON metin; çözülünce BİREBİR aynı nesne döner.
 
-- Tutar `Decimal` metin olarak ("1234.50": yazımı, ondalık sayısı aynen), float hiç yoktur; tarih ISO metni. Demet (tuple) JSON dizisi,
+- Tutar `Decimal` metin olarak ("1234.50": yazımı, ondalık sayısı aynen), float hiç yoktur; tarih ISO metni ($T), saatli tarih ISO metni
+  ($Z; Ekstre.bakiye_ani_zamani, P1 01.11.2026 — saat dilimsiz). Demet (tuple) JSON dizisi,
   liste ayrı işaretle, sözlük sıralı çiftlerle (ekstrenin `kaynaklar` sırası korunur). Sınıflar adla ve alan alan (dataclasses.fields):
   sınıfa yeni bir alan eklenirse kodlama kendiliğinden taşır; kayıttaki alanlar sınıfın bugünkü alanlarıyla aynı değilse kayıt bozuktur.
-- Tanınmayan bir değer türü (float, datetime, bilinmeyen sınıf) açık hatadır (DesteklenmeyenDeger): sonuç saklanmaz, sessizce eksik
+- Tanınmayan bir değer türü (float, küme, bilinmeyen sınıf) açık hatadır (DesteklenmeyenDeger): sonuç saklanmaz, sessizce eksik
   yazılmaz. Kayıt çözülemezse (JSON değil, işaret bilinmiyor, alan eksik/fazla, tutar ya da tarih bozuk, teknik hatanın kalıbı bugün
   cümle kurmuyor) BozukKayit: kayıt kullanılmaz.
 - JSON ASCII yazılır (\\u kaçışlı): veritabanı metninde NUL ya da tek başına vekil karakter sorun çıkarmaz.
@@ -14,7 +15,7 @@ from __future__ import annotations
 
 import json
 from dataclasses import fields, is_dataclass
-from datetime import date
+from datetime import date, datetime
 from decimal import Decimal, InvalidOperation
 
 from ..okuyucular.ekstre import Ekstre, Hareket, Kaynak, KismiHata, OkumaSonucu
@@ -39,6 +40,10 @@ def _kodla(deger: object) -> object:
         return {"$D": str(deger)}
     if tur is date:
         return {"$T": deger.isoformat()}  # type: ignore[attr-defined]
+    if tur is datetime:
+        if deger.tzinfo is not None:  # type: ignore[attr-defined]
+            raise DesteklenmeyenDeger("saat dilimli zaman")  # okuyucular yerel, dilimsiz an yazar; dilim kayda sessizce girmesin
+        return {"$Z": deger.isoformat()}  # type: ignore[attr-defined]
     if tur is tuple:
         return [_kodla(d) for d in deger]  # type: ignore[attr-defined]
     if tur is list:
@@ -72,6 +77,14 @@ def _coz(deger: object) -> object:
             return date.fromisoformat(deger["$T"])
         except ValueError:
             raise BozukKayit("tarih okunamadı") from None
+    if set(deger) == {"$Z"} and type(deger["$Z"]) is str:
+        try:
+            zaman = datetime.fromisoformat(deger["$Z"])
+        except ValueError:
+            raise BozukKayit("saatli tarih okunamadı") from None
+        if zaman.tzinfo is not None:
+            raise BozukKayit("saatli tarih dilimli")
+        return zaman
     if set(deger) == {"$L"} and type(deger["$L"]) is list:
         return [_coz(d) for d in deger["$L"]]
     if set(deger) == {"$S"} and type(deger["$S"]) is list:

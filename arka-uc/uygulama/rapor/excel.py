@@ -27,7 +27,7 @@ from datetime import datetime, timezone
 
 from openpyxl import Workbook
 
-from .etiketler import DOSYA_TURU, METIN, SONUC, TUTMAYAN, dil_sec
+from .etiketler import DOSYA_TURU, GOMME, METIN, SONUC, TUTMAYAN, dil_sec
 from .gun_ozet import alt_baslik, ozet_sayfasi
 from .gunluk_islemler import BASLIK_SATIRI, GUNLUK_ISLEMLER, gunluk_islemler_sayfasi
 from .islem_sayfalari import islem_sayfalari
@@ -46,9 +46,10 @@ _SONUC_TURLERI = "wkottttttomwowm"  # stil.satir_bicimle: w sarmalı, k IBAN (Co
 # (sığmayan sayı "####" olur; -9.999.999.999,99 sığar), IBAN 29 (Consolas 9, 26 karakter), sonuç 21 ("DUPLICATE DOCUMENT" rozeti),
 # neden 56 (tipik neden tek satır, uzunu iki; iki kâğıt enine basıldığı için kâğıtta yer var)
 _SONUC_GENISLIK = (20, 29, 9, 17, 17, 17, 16, 16, 16, 21, 12, 56, 9, 28, 16)
-_DOSYA_ALANLARI = ("ad", "tur", "bicim", "boyut", "ozet_sha", "eklendi", "yukleyen")
-_DOSYA_TURLERI = "wmoaksm"  # a boyut ("#,##0"), k SHA-256 (Consolas), s yerel saat
-_DOSYA_GENISLIK = (40, 16, 9, 13, 67, 17, 16)  # E: SHA-256, 64 karakter Consolas 9 (≈460 px)
+_DOSYA_ALANLARI = ("ad", "tur", "bicim", "boyut", "ozet_sha", "eklendi", "yukleyen", "gorunen_ad", "standart_excel")
+_DOSYA_TURLERI = "wmoaksmww"  # a boyut ("#,##0"), k SHA-256 (Consolas), s yerel saat
+# E: SHA-256, 64 karakter Consolas 9 (≈460 px); H: "07102026 AKBANK 6 HESAP TRY.pdf"; I: T-187 durumu — uzun cümle iki satıra sarılır
+_DOSYA_GENISLIK = (40, 16, 9, 13, 67, 17, 16, 34, 44)
 _DEGISTIRILME = re.compile(rb"(<dcterms:modified[^>]*>)[^<]*(</dcterms:modified>)")
 
 
@@ -101,14 +102,20 @@ def _sonuc_sayfasi(ws, veri: RaporVerisi, dil: str, stil: RaporStili) -> None:  
 
 
 def _dosya_sayfasi(ws, veri: RaporVerisi, dil: str, stil: RaporStili) -> None:  # type: ignore[no-untyped-def]
-    """Kanıt listesi: günün dosyaları, özetleri (SHA-256), güne ekleniş zamanı (Türkiye saati) ve yükleyen (kullanıcı adı)."""
+    """Kanıt listesi: günün dosyaları (banka → IBAN sırasında, T-189), özetleri (SHA-256), güne ekleniş zamanı (Türkiye saati), yükleyen
+    (kullanıcı adı), görünen ad (T-188: "GGAAYYYY BANKA SON4 PB" — standart Excel'deki simgenin ve kanıt paketindeki kaynak
+    dosyanın adı; ekstresi olmayan ya da bankası bilinmeyen dosyada boş) ve standart Excel'e nasıl girdiği (T-187, etiketler.GOMME:
+    gömüldü / e-postasıyla gömüldü / e-posta yerine bu ek gömüldü / gömülmedi; bilinmeyen kod kendisiyle görünür — sessizce
+    kaybolmasın; kodsuz uydurma veride boş). Dosya adı (A) yüklendiği gibi kalır."""
     m = METIN[dil]
     for sutun, alan in enumerate(_DOSYA_ALANLARI, start=1):
         ws.cell(row=1, column=sutun, value=m[alan])
     baslik_bandi(ws, 1, len(_DOSYA_ALANLARI), stil)
     for satir, d in enumerate(veri.dosyalar, start=2):
+        gorunen, gomme = d.get("gorunenAd"), d.get("gomme")
         for sutun, deger in enumerate([d["ad"], DOSYA_TURU[dil].get(str(d["tur"]), d["tur"]), d["bicim"], d["boyut"], d["ozet"],
-                                       yerel_saat(d["eklendi"]), d["yukleyen"]], start=1):
+                                       yerel_saat(d["eklendi"]), d["yukleyen"], gorunen if gorunen and gorunen != d["ad"] else None,
+                                       GOMME[dil].get(str(gomme), str(gomme)) if gomme else None], start=1):
             ws.cell(row=satir, column=sutun, value=deger)
         satir_bicimle(ws, satir, _DOSYA_TURLERI, stil)
     ws.freeze_panes = "A2"

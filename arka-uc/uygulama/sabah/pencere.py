@@ -60,13 +60,7 @@ def ayardan(tarih: date, ayarlar: Ayarlar, tatiller: Iterable[date] = ()) -> Pen
 ARAMA_SONRASI_GUN = 1
 
 
-def onceki_mutabakat_gunu(tarih: date, tatiller: Iterable[date] = ()) -> date:
-    """Verilen günden önceki ilk mutabakat günü (iş günü ya da ay sonu günü)."""
-    kume = set(tatiller)
-    gun = tarih - timedelta(days=1)
-    while not takvim.mutabakat_gunu_mu(gun, kume):
-        gun -= timedelta(days=1)
-    return gun
+onceki_mutabakat_gunu = takvim.onceki_mutabakat_gunu  # tek kaynak takvim.py (01.11.2026: günün okuması da aynı kararı kullanır)
 
 
 def arama_penceresi(tarih: date, simdi: datetime, tatiller: Iterable[date] = ()) -> Pencere:

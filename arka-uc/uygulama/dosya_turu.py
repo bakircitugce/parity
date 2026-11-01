@@ -27,7 +27,10 @@ from dataclasses import dataclass
 from .metin import metin_coz
 from .okuyucular.calisma_kitabi import calisma_kitabi_mi
 from .okuyucular.investment import investment_mi
+from .okuyucular.tbase_doviz import doviz_listesi_mi
 from .okuyucular.tanima import belge_turu, pdf_turu
+from .talimat import zarf as talimat_zarf  # T-197: e-imza zarfı (biçim 'cms') ve talimat türü
+from .talimat.okuma import talimat_mi
 
 __all__ = ["OLE2", "Tespit", "bicim_bul", "metin_coz", "tespit_et", "tur_bul", "uzanti_uyarilari"]
 
@@ -35,7 +38,8 @@ _logger = logging.getLogger("parity.tespit")
 OLE2 = b"\xd0\xcf\x11\xe0\xa1\xb1\x1a\xe1"  # eski Office kabı: .xls ve Outlook .msg
 # Uzantının kabul edilebilir içerikleri (tek satırlık CSV "txt" görünür; MT940 da düz metindir)
 _UZANTILAR = {"xlsx": {"xlsx"}, "xlsm": {"xlsx"}, "xls": {"xls"}, "csv": {"csv", "txt"}, "txt": {"txt", "csv", "mt940"},
-              "sta": {"mt940", "txt"}, "mt940": {"mt940", "txt"}, "940": {"mt940", "txt"}, "msg": {"msg"}, "eml": {"eml"}, "pdf": {"pdf"}}
+              "sta": {"mt940", "txt"}, "mt940": {"mt940", "txt"}, "940": {"mt940", "txt"}, "msg": {"msg"}, "eml": {"eml"}, "pdf": {"pdf", "cms"},
+              "cms": {"cms"}}  # T-197: Tuğçe'nin talimatları ".pdf" adıyla gelen e-imza zarfı olabilir — uzantı uyarısı verilmez
 _BAKILAN_SATIR = 40
 _EML_BASLIGI = re.compile(r"^(From|To|Subject|Date|Received|Return-Path|MIME-Version|Message-ID|Content-Type):", re.I)
 
@@ -43,7 +47,7 @@ _EML_BASLIGI = re.compile(r"^(From|To|Subject|Date|Received|Return-Path|MIME-Ver
 @dataclass(frozen=True)
 class Tespit:
     bicim: str  # xlsx · xls · csv · mt940 · msg · eml · pdf · txt · bilinmiyor
-    tur: str  # tbase_raporu · ekstre · eposta · investment · calisma_dosyasi · bilinmiyor
+    tur: str  # tbase_raporu · ekstre · eposta · investment · doviz_listesi · calisma_dosyasi · talimat · bilinmiyor
     uyarilar: tuple[str, ...] = ()
 
 
@@ -87,6 +91,8 @@ def bicim_bul(icerik: bytes) -> str:
     """İçeriğin biçimi (dosya adına bakmadan)."""
     if icerik.startswith(b"%PDF-"):
         return "pdf"
+    if talimat_zarf.zarf_mi(icerik):
+        return "cms"  # T-197: e-imza zarfı (içinde PDF talimat)
     if _xlsx_mi(icerik):
         return "xlsx"
     if icerik.startswith(OLE2):
@@ -109,8 +115,12 @@ def tur_bul(icerik: bytes, bicim: str) -> str:
         return "eposta"
     if bicim == "mt940":
         return "ekstre"
+    if bicim == "cms":  # T-197: zarfın içindeki metinli PDF bir talimatsa "talimat"; başka her şey bilinmiyor (tahmin yok)
+        pdf = talimat_zarf.icerik(icerik)
+        return "talimat" if pdf is not None and pdf.startswith(b"%PDF-") and talimat_mi(pdf) else "bilinmiyor"
     if bicim == "pdf":
-        return pdf_turu(icerik)  # metinli PDF ekstreleri (Yapı Kredi, T-34e); metinsiz/tanınmayan PDF bilinmiyor
+        tur = pdf_turu(icerik)  # metinli PDF ekstreleri (Yapı Kredi, T-34e); metinsiz/tanınmayan PDF bilinmiyor
+        return "talimat" if tur == "bilinmiyor" and talimat_mi(icerik) else tur  # T-197: zarfsız talimat PDF'i
     if bicim not in ("xlsx", "xls", "csv", "txt"):
         return "bilinmiyor"
     try:
@@ -119,6 +129,8 @@ def tur_bul(icerik: bytes, bicim: str) -> str:
         tur = belge_turu(icerik, bicim)  # xls (eski Excel): T-Base dışa aktarımı, İş Bankası hesap özeti (T-30)
         if tur == "bilinmiyor" and investment_mi(icerik, bicim):
             return "investment"  # okuyucuların tanımadığı tabloya sorulur: bir okuyucunun okuduğu belge Investment sayılmaz
+        if tur == "bilinmiyor" and doviz_listesi_mi(icerik, bicim):
+            return "doviz_listesi"  # T-42c: T-Base FX dökümü (Rate, Corr. Amount…); vadeli listesiyle imzaları ayrı
         return tur
     except Exception as hata:  # noqa: BLE001 — içerik yüzünden tespit çökmez (bkz. dosya başı): tür bilinmiyor, uyarı günlükte
         _logger.warning("belge türü bulunamadı, tablo okunurken hata: %s (%s)", type(hata).__name__, bicim)

@@ -24,6 +24,9 @@ from urllib.parse import urlsplit
 from fastapi import FastAPI
 
 from . import __version__, dosyalar, goc, gunluk_suzgeci, hesaplar, islem_ayari, kullanicilar, oturum, profil, saglik, sifre_api, veritabani, yonetim
+from . import en_son_ekstre_ayari  # T-196 en son ekstre bayrağı
+from . import talimat_ayari  # T-197 talimat kontrolü bayrağı
+from . import doviz_ayari  # T-42c döviz listesi bayrağı
 from .mutabakat import api as mutabakat_api
 from .mutabakat import is_akisi_api, liste_api, okuma_api, onay_api, secim_api, toplama_api
 from .mutabakat import ay_api  # T-87 aylık mutabakat: GET /api/aylar/{ay}
@@ -33,6 +36,10 @@ from .mutabakat import teyit_api  # T-120 hazine ve muhasebe teyidi: POST / DELE
 from .mutabakat import yeniden_acma_api  # T-106 kapanmış günü yeniden açma: POST /api/gunler/{tarih}/yeniden-ac (ayar kapalıyken 403)
 from .mutabakat import eksik_ekstre_api  # T-134 eksik ekstre e-postası taslakları (.eml; bayrak kapalıyken 404)
 from . import eksik_ekstre_ayari
+from . import yonetici_ozeti_ayari  # T-194 yönetici özeti taslağı bayrağı
+from .mutabakat import yonetici_ozeti_api  # T-194 (.eml; bayrak kapalıyken 404)
+from .mutabakat import hatirlatma_api  # T-200 gün sonu hatırlatması (ayar kapalıyken {"acik": false})
+from .mutabakat import talimat_toplama_api  # T-201 talimatları klasörden alma (ayar boşken 404)
 from . import ayar_api, pano, pano_donem, sirketler, takvim_api
 from .rapor import api as rapor_api
 from .rakam_yeri import api as rakam_yeri_api  # T-132 rakamın yeri: GET /api/gunler/{tarih}/rakam-yeri (ayar kapalıyken 404)
@@ -110,6 +117,10 @@ def uygulama_olustur(
     uygulama.add_middleware(IstekKorumasi)
     uygulama.add_middleware(islem_ayari.BayrakAktarimi, acik=ayar.islem_mutabakati)
     uygulama.add_middleware(eksik_ekstre_ayari.BayrakAktarimi, acik=ayar.eksik_ekstre_taslagi)  # T-134
+    uygulama.add_middleware(en_son_ekstre_ayari.BayrakAktarimi, acik=ayar.en_son_ekstre)  # T-196
+    uygulama.add_middleware(talimat_ayari.BayrakAktarimi, acik=ayar.talimat_kontrolu)  # T-197
+    uygulama.add_middleware(doviz_ayari.BayrakAktarimi, acik=ayar.doviz_listesi)  # T-42c
+    uygulama.add_middleware(yonetici_ozeti_ayari.BayrakAktarimi, acik=ayar.yonetici_ozeti)  # T-194
     uygulama.include_router(saglik.yonlendirici)
     uygulama.include_router(oturum.yonlendirici)
     uygulama.include_router(yonetim.yonlendirici)
@@ -126,6 +137,9 @@ def uygulama_olustur(
     uygulama.include_router(okuma_api.yonlendirici)
     uygulama.include_router(toplama_api.yonlendirici)
     uygulama.include_router(eksik_ekstre_api.yonlendirici)
+    uygulama.include_router(yonetici_ozeti_api.yonlendirici)
+    uygulama.include_router(hatirlatma_api.yonlendirici)
+    uygulama.include_router(talimat_toplama_api.yonlendirici)
     uygulama.include_router(liste_api.yonlendirici)
     uygulama.include_router(ay_api.yonlendirici)
     uygulama.include_router(islem_api.yonlendirici)

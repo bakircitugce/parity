@@ -69,6 +69,11 @@ SABLONLAR: dict[str, dict[str, str]] = {
         # T-172 hafta sonu / tatil arası: {denetimler} tek denetimdir, cümlesi "sureklilik_hafta_sonu"
         "ok_hafta_sonu": "üç kapanış aynı; ekstre kendi içinde tuttu; {denetimler}",
         "not_hafta_sonu": "{denetimler}",
+        # P1 (01.11.2026): bankanın bakiyesi günün sonundan önceki bir ana ait (Yapı Kredi gün içi cetveli kendi gününde; Tuğçe 01.11: gelen
+        # ekstre yeter) — OK ama notlu, sessiz değil; FARK ve öteki sonuçlarda cümlenin sonuna eklenir (bakiye_ani_gun_ici)
+        "ok_anlik": "üç kapanış aynı; ekstre günün sonundan önce düzenlenmiş (bakiye saat {saat} itibarıyla), sonraki hareketler ekstrede yok",
+        "not_anlik": "bakiye saat {saat} itibarıyla: ekstre günün sonundan önce düzenlenmiş, sonraki hareketler ekstrede yok",
+        "bakiye_ani_gun_ici": "bankanın bakiyesi saat {saat} itibarıyla (ekstre günün sonundan önce düzenlenmiş); sonraki hareketler ekstrede yok",
         # T-118 hareketsiz gün kuralı: bankanın bakiyesi ekstreden değil (her sonuç cümlesinin sonuna eklenir)
         "bakiye_kaynagi_onceki_gun": "banka bakiyesi ekstreden değil: belge hareketsiz ve bakiyesiz, {tarih} gününün kapanışı alındı (hareketsiz gün kuralı)",
         "bakiye_kaynagi_sifir": "banka bakiyesi ekstreden değil: belge hareketsiz ve bakiyesiz, önceki ekstre olmadığından 0 alındı (hareketsiz gün kuralı)",
@@ -121,6 +126,9 @@ SABLONLAR: dict[str, dict[str, str]] = {
         "not_zincir_kesik": "{denetimler}",
         "ok_hafta_sonu": "all three closings agree; the statement is consistent in itself; {denetimler}",
         "not_hafta_sonu": "{denetimler}",
+        "ok_anlik": "all three closings agree; the statement was issued before the end of the day (balance as of {saat}), later movements are not in it",
+        "not_anlik": "balance as of {saat}: the statement was issued before the end of the day, later movements are not in it",
+        "bakiye_ani_gun_ici": "bank balance as of {saat} (statement issued before the end of the day); later movements are not in it",
         "bakiye_kaynagi_onceki_gun": "bank balance not from the statement: the document has no movement and no balance, the closing of {tarih} was taken (no-movement day rule)",
         "bakiye_kaynagi_sifir": "bank balance not from the statement: the document has no movement and no balance, no earlier statement exists, 0 was taken (no-movement day rule)",
         "hareketsiz_bakiye_cozulmedi": "the document has no movement and no balance; the balance could not be taken from the previous day (account not matched, previous day ambiguous or different currency)",

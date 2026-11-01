@@ -84,6 +84,20 @@ class Ekstre:
     # günün içinde (13:45, 16:46); "": anlık belge değil (gün / dönem ekstresi) ya da anı bilinmiyor. Yüklendiği önceki güne çekilmesi:
     # hazirlik.gune_cek kural 3. (Kapanış görüntüsünün `anlik`ı — mutabakat/kapanislar.py — başka şeydir.)
     bakiye_ani: str = ""
+    # Anın zamanı (gün ve saat; bakiye_ani doluysa dolu): karşılaştırmada "bakiye saat 16:46 itibarıyla" notu için (P1, 01.11.2026).
+    # Güne çekme (hazirlik.gune_cek) tarihi değiştirir, bu alanı değiştirmez: anın günü ile ekstrenin günü karşılaştırılarak "kendi gününde
+    # karşılaştırılan gün içi cetveli" (not gerekir) ile "hafta sonu cetveli önceki iş gününe çekildi" (not gerekmez) ayrılır.
+    bakiye_ani_zamani: datetime | None = None
+
+
+def gun_ici_saati(e: Ekstre) -> str | None:
+    """Ekstre, gününün SONUNDAN ÖNCEKİ bir anın bakiyesini taşıyorsa o saat ("16:46"); yoksa None. P1 (inceleme 31.10, Mehmet 01.11.2026):
+    Yapı Kredi'nin gün içi cetveli kendi gününün klasöründeyse karşılaştırılır (Tuğçe 01.11: gelen ekstre yeter) ama OK sessiz olmaz —
+    sonraki hareketler ekstrede değildir. Anı belgenin gününden başka bir güne çekilmiş cetvel (Pazar 16:46 → Cuma) günün sonundan
+    sonradır: None. Sabah cetveli (gun_basi) buraya gelmez: kendi gününde kapanış sayılmaz (hazirlik.gune_cek kural 5)."""
+    if e.bakiye_ani != "gun_ici" or e.bakiye_ani_zamani is None or e.bakiye_ani_zamani.date() != e.tarih:
+        return None
+    return e.bakiye_ani_zamani.strftime("%H:%M")
 
 
 @dataclass(frozen=True)
