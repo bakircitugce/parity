@@ -1,6 +1,6 @@
 # Parity — başlatma
 
-Sürüm: bkz. `surum.txt` (bu sürüm: `0.1.0-20261101.*`).
+Sürüm: bkz. `surum.txt` (bu sürüm: `0.1.0-20261102.*` — yeni görünüm: tam boy menü, Bugün özet kutuları, Gün ekranında başlangıç kartı ve kesim saatine geri sayım, Pano grafikleri).
 
 ## İlk kez (bir kere)
 1. PyCharm → alttaki **Terminal** → şu iki satır (her birinden sonra Enter):

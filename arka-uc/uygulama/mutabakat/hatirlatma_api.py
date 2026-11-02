@@ -13,6 +13,9 @@ ve kesim saatinin (Ayarlar → kesim saati, T-56; veritabanındaki ayar) geçip 
 - Saat: sunucunun Türkiye saati (rapor/stil.TURKIYE_SAATI; masaüstü paketinde bilgisayarın saati zaten Türkiye). Kesim saatinin varsayılanı
   23:59 (göç 0004): ayar açılsa da yönetici saati koyana kadar şerit çıkmaz — sessiz değil, ekranın Ayarlar sayfası bunu söyler.
   `simdi()` testte değiştirilir (zaman makinesi yok).
+- kalanSaniye (T-202 premium arayüz 4, Gün ekranında kesim saatine geri sayım): kesim saatine kalan saniye; iş günü değilse None, kesim
+  geçtiyse 0. Sunucu verir, ekran hesaplamaz: cihazın saati ya da saat dilimi yanlış olsa da sayaç sunucunun saatinden akar. "simdi" yalnız
+  gösterim için dakikaya kırpılır; saniye hassasiyeti buradadır.
 - Yalnız okur; denetim kaydı yazmaz. Şirketler kişinin görebildikleri (sirketler.gorunen_sirketler; şirket başlığı verilirse yalnız o).
 """
 
@@ -55,20 +58,23 @@ def gun_durumu(bag: psycopg.Connection, gun: Gun) -> str:
 
 
 def hatirlatma(bag: psycopg.Connection, sirketler: list[Sirket], an: datetime, tatiller: Iterable[date] = ()) -> dict[str, object]:
-    """Gövde: acik, kesimSaati, simdi, gun (bugün iş günü değilse None), gecti (an ≥ kesim saati), acikSirketler [{kod, ad, durum}]."""
+    """Gövde: acik, kesimSaati, simdi, gun (bugün iş günü değilse None), gecti (an ≥ kesim saati), kalanSaniye (kesim saatine kalan
+    saniye; iş günü değilse None, geçtiyse 0 — ekran saat hesaplamasın diye sunucudan), acikSirketler [{kod, ad, durum}]."""
     kume = set(tatiller)
     kesim = kesim_saati(bag)
     govde: dict[str, object] = {"acik": True, "kesimSaati": kesim.strftime("%H:%M"), "simdi": an.isoformat(timespec="minutes"),
-                                "gun": None, "gecti": False, "acikSirketler": []}
+                                "gun": None, "gecti": False, "kalanSaniye": None, "acikSirketler": []}
     if not takvim.is_gunu_mu(an.date(), kume):
         return govde
     gun = takvim.onceki_mutabakat_gunu(an.date(), kume)
+    # `an` saniyeyi taşır (yalnız "simdi" çıktısı dakikaya kırpılır); kesim geçtiyse fark eksi çıkar, sayaç sıfırda durur.
+    kalan = max(0, int((datetime.combine(an.date(), kesim) - an).total_seconds()))
     acik = []
     for s in sirketler:
         durum = gun_durumu(bag, Gun(s.id, s.kod, gun))
         if durum != KAPALI:
             acik.append({"kod": s.kod, "ad": s.ad, "durum": durum})
-    return {**govde, "gun": gun.isoformat(), "gecti": an.time() >= kesim, "acikSirketler": acik}
+    return {**govde, "gun": gun.isoformat(), "gecti": an.time() >= kesim, "kalanSaniye": kalan, "acikSirketler": acik}
 
 
 @yonlendirici.get("/api/hatirlatma")
