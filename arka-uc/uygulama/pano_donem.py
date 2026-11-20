@@ -20,6 +20,9 @@ Seçilen tarih aralığındaki GEÇERLİ karşılaştırmalar üzerinden (kişin
 Sayılar motorun kaydettiği sonuçlardan sayılır, yeniden hesaplanmaz; tutarlar Decimal ile toplanır ve düz metin döner
 ("1234.56"). Aralık verilmezse geçerli karşılaştırması olan son günle biten 30 gün; aralık en çok 366 gün. Aralıkta hiç
 karşılaştırma yoksa hata değil boş dönem döner (ekran "bu dönemde karşılaştırma yok" der).
+T-207 parça 12 (ayar YENI_TASARIM): uç gövdeye `hazirlik` ekler — günün ilk dosyasından hazırlayanın onayına geçen süre
+(mutabakat/hazirlik_suresi.py; yalnız tek şirketlik kapsamda ölçülür). Kapalıyken alan yok: gövde bugünküyle aynı. Alan `donem_analizi`ne
+değil uca eklenir: dönem raporu (Excel) aynı kalır.
 """
 
 from __future__ import annotations
@@ -31,11 +34,12 @@ from decimal import Decimal
 from fractions import Fraction
 
 import psycopg
-from fastapi import APIRouter, Depends
+from fastapi import APIRouter, Depends, Request
 
 from . import takvim
 from .aciklama import dil_sec
 from .hatalar import UygulamaHatasi
+from .mutabakat.hazirlik_suresi import hazirlik_blogu
 from .mutabakat.sorgular import neden_metni, payroll_bos_bakiye, payroll_hesabi_mi, payroll_mu, satir_tbase_sap_farki
 from .pano import _kapali_mi, _yaslar, kalem_mi, oran
 from .para import duz_yaz
@@ -97,13 +101,19 @@ def _fark_tutari(sonuc: str, tutmayan: str, banka_sap: Decimal | None, tbase_sap
     return abs(deger) if deger is not None else None
 
 
+def donem_satirlari(bag: psycopg.Connection, idler: list[int], bas: date, son: date) -> list[tuple]:
+    """Aralıktaki GEÇERLİ karşılaştırmaların sonuç satırları (_SATIRLAR sırasıyla) + iki hesaplanan alan. T-171: satırın sonunda T-Base ≠
+    SAP farkı (indeks 18; sorgular.satir_tbase_sap_farki — çalıştırmanın toleransıyla); T-175: payroll'da boş taraflar (indeks 19;
+    sorgular.payroll_bos_bakiye — yoksa None). Dönem analizi ve ayın banka × gün görünümü (mutabakat/ay_bankalar.py, T-207) aynı
+    satırları kullanır: iki ekran aynı günü farklı saymasın."""
+    return [(*s, satir_tbase_sap_farki(s[7], s[9], s[15], s[16], Decimal(s[17]) if s[17] else Decimal("0.00")),
+             payroll_bos_bakiye(s[7], s[14], s[15], s[16]))
+            for s in bag.execute(_SATIRLAR, (bas, son, idler)).fetchall()]
+
+
 def donem_analizi(bag: psycopg.Connection, sirketler: list[Sirket], bas: date, son: date, dil: str) -> dict[str, object]:
     idler = [s.id for s in sirketler]
-    # T-171: satırın sonuna T-Base ≠ SAP farkı (indeks 18; sorgular.satir_tbase_sap_farki — çalıştırmanın toleransıyla); T-175: payroll'da
-    # boş taraflar (indeks 19; sorgular.payroll_bos_bakiye — yoksa None)
-    satirlar = [(*s, satir_tbase_sap_farki(s[7], s[9], s[15], s[16], Decimal(s[17]) if s[17] else Decimal("0.00")),
-                 payroll_bos_bakiye(s[7], s[14], s[15], s[16]))
-                for s in bag.execute(_SATIRLAR, (bas, son, idler)).fetchall()]
+    satirlar = donem_satirlari(bag, idler, bas, son)
     gunler = sorted({s[0] for s in satirlar})
     son_gun = gunler[-1] if gunler else None
 
@@ -237,8 +247,13 @@ def donemi_coz(bag: psycopg.Connection, idler: list[int], bas: date | None, son:
 
 
 @yonlendirici.get("/api/pano/donem")
-def pano_donemi(bas: date | None = None, son: date | None = None, dil: str = "tr", sirketler: list[Sirket] = Depends(gorunen_sirketler),
-                bag: psycopg.Connection = Depends(baglanti)) -> dict[str, object]:
+def pano_donemi(istek: Request, bas: date | None = None, son: date | None = None, dil: str = "tr",
+                sirketler: list[Sirket] = Depends(gorunen_sirketler), bag: psycopg.Connection = Depends(baglanti)) -> dict[str, object]:
     idler = [s.id for s in sirketler]
     bas, son = donemi_coz(bag, idler, bas, son)
-    return donem_analizi(bag, sirketler, bas, son, dil_sec(dil))
+    govde = donem_analizi(bag, sirketler, bas, son, dil_sec(dil))
+    ayar = istek.app.state.ayarlar
+    if ayar.yeni_tasarim:  # T-207 parça 12: yalnız yeni tasarım açıkken; kapalıyken gövde bugünküyle aynı
+        gunler = [date.fromisoformat(str(g["tarih"])) for g in govde["gunler"]]  # type: ignore[union-attr]
+        govde["hazirlik"] = hazirlik_blogu(bag, sirketler, gunler, ayar.el_isi_dakika)
+    return govde

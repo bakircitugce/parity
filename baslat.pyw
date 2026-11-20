@@ -371,6 +371,7 @@ OZELLIK_ORTAMI = (("islem_mutabakati", "ISLEM_MUTABAKATI"),  # T-42 vadeli / kre
                   ("doviz_listesi", "DOVIZ_LISTESI"),  # T-42c T-Base döviz (FX) listesi okunur, döviz talimatıyla karşılaştırılır
                   ("yonetici_ozeti", "YONETICI_OZETI"),  # T-194 yöneticiye özet e-postası taslağı (.eml)
                   ("gun_sonu_hatirlatmasi", "GUN_SONU_HATIRLATMASI"),  # T-200 kesim saatinden sonra kapanmamış önceki iş günü için şerit
+                  ("yeni_tasarim", "YENI_TASARIM"),  # T-207 yeni tasarım: taşınmış parçalar yeni görünüşle (yalnız ekran)
                   ("eksik_ekstre_taslagi", "EKSIK_EKSTRE_TASLAGI"),  # T-134 eksik ekstre e-posta taslağı
                   ("fotograf_zorunlu", "FOTOGRAF_ZORUNLU"),  # T-154 ilk girişte fotoğraf (yönetici hariç)
                   ("klasor_secici", "KLASOR_SECICI"))  # T-162 gün klasörünün yeri için "Klasör seç…" (Windows penceresi)
@@ -379,6 +380,14 @@ OZELLIK_ORTAMI = (("islem_mutabakati", "ISLEM_MUTABAKATI"),  # T-42 vadeli / kre
 def ozellik_ortami(paket: dict) -> dict[str, str]:
     """Kurulumda açık özelliklerin ortam değişkenleri; tohumda olmayan ya da kapalı olan yazılmaz (uygulamanın varsayılanı: kapalı)."""
     return {ad: "true" for anahtar, ad in OZELLIK_ORTAMI if paket.get(anahtar)}  # eski satırlar gibi: doğru sayılan değer açar
+
+
+def el_isi_ortami(paket: dict) -> dict[str, str]:
+    """T-207 parça 12: el işinin günlük süresi (dakika) tohumda verildiyse sunucuya geçer (EL_ISI_DAKIKA); verilmediyse yazılmaz —
+    uygulama "kazanılan süre"yi hesaplamaz (doğrulanmamış varsayımla rakam üretilmez). Değeri uygulama denetler (1–1440; geçersizse
+    açılışta açık hata)."""
+    deger = paket.get("el_isi_dakika")
+    return {} if deger in (None, "") else {"EL_ISI_DAKIKA": str(deger)}
 
 
 def sabah_ortami(paket: dict, veri: Path) -> dict[str, str]:
@@ -413,6 +422,7 @@ class Sunucu:
             ek["YONETICI_OZETI_ALICILAR"] = str(paket["yonetici_ozeti_alicilar"])
         if paket.get("talimat_klasoru"):  # T-201 hazine talimatlarının klasörü (ağ yolu olabilir); yoksa "Talimatları klasörden al" yok
             ek["TALIMAT_KLASORU"] = str(paket["talimat_klasoru"])
+        ek.update(el_isi_ortami(paket))  # T-207 parça 12: el işinin günlük süresi (yalnız tohumda verildiyse)
         ek.update(sabah_ortami(paket, VERI))  # T-135 sabah tek tuş: uygulamada varsayılan kapalı; tohumda açıksa ayarlarıyla
         if ilk_sifre:  # yalnız ilk açılışta: hiç kullanıcı yokken uygulama ilk yöneticiyi bu şifreyle açar
             ek.update({"ILK_YONETICI_KULLANICI": YONETICI, "ILK_YONETICI_SIFRE": ilk_sifre})
@@ -686,19 +696,19 @@ def pencere(kilit) -> None:  # type: ignore[no-untyped-def]
     import tkinter as tk
     from tkinter import messagebox, ttk
 
+    import baslatici_pencere
+
     try:
         ctypes.windll.shcore.SetProcessDpiAwareness(1)  # yüksek çözünürlüklü ekranda bulanık yazı olmasın
     except (AttributeError, OSError):
         pass
     kok = tk.Tk()
-    kok.title("Parity")
-    kok.resizable(False, False)
-    kok.configure(bg="white")
-    try:
-        kok.iconbitmap(str(UYGULAMA / "parity.ico"))
-    except tk.TclError:
-        pass
-    lacivert, mavi, mavi_koyu, zemin, soluk = "#0B2545", "#2F7FD8", "#2568B5", "#F4F7FB", "#5B6B7F"
+    # Ana pencere (Mehmet 20.11 "işte bu olsun"): tam lacivert, SAP · T-Base · banka çizgileri işarette buluşur — çizimi ve dizilişi
+    # baslatici_pencere.py. Yazılar ve işler burada, bugünküyle aynı. İkincil pencereler (Şifremi unuttum, Yedekten geri dön) açık
+    # zeminli kalır: ttk biçimleri ve düğmeleri aşağıda, renkleri markanın.
+    renkler, logo = baslatici_pencere.renkler_ve_logo(UYGULAMA / "marka")
+    ekran = baslatici_pencere.Pencere(kok, renkler, logo, UYGULAMA / "parity.ico")
+    lacivert, mavi, mavi_koyu, soluk = renkler.ana_koyu, renkler.ana, renkler.ana_koyu, "#5B6B7F"
     stil = ttk.Style(kok)
     stil.configure("TFrame", background="white")
     stil.configure("TLabel", background="white", font=("Segoe UI", 10), foreground=lacivert)
@@ -706,78 +716,26 @@ def pencere(kilit) -> None:  # type: ignore[no-untyped-def]
     stil.configure("Soluk.TLabel", foreground=soluk, font=("Segoe UI", 9))
     stil.configure("Hata.TLabel", foreground="#B42318", font=("Segoe UI", 9))
     stil.configure("TButton", font=("Segoe UI", 10), padding=(12, 6))
-    # Üst şerit: Parity işareti + ad (kurulum ekranıyla aynı dil); alt şerit: güven notu
-    ust = tk.Frame(kok, bg=zemin)
-    ust.pack(fill="x")
-    try:
-        isaret = tk.PhotoImage(file=str(UYGULAMA / "parity.png"))
-        tk.Label(ust, image=isaret, bg=zemin).pack(side="left", padx=(20, 10), pady=12)
-        kok.isaret = isaret  # type: ignore[attr-defined]  # resim çöpe gitmesin
-    except tk.TclError:
-        pass
-    adlar = tk.Frame(ust, bg=zemin)
-    adlar.pack(side="left", padx=(0 if hasattr(kok, "isaret") else 20, 0), pady=12)
-    tk.Label(adlar, text="Parity", bg=zemin, fg=lacivert, font=("Segoe UI Semibold", 16)).pack(anchor="w")
-    tk.Label(adlar, text="Günlük banka mutabakatı", bg=zemin, fg=soluk, font=("Segoe UI", 9)).pack(anchor="w")
-    govde = ttk.Frame(kok, padding=(24, 18, 24, 14))
-    govde.pack(fill="both", expand=True)
-    alt_serit = tk.Frame(kok, bg=zemin)
-    alt_serit.pack(fill="x", side="bottom")
-    tk.Label(alt_serit, text="Yalnız bu bilgisayarda çalışır · internete ve dış servislere veri gönderilmez", bg=zemin, fg=soluk,
-             font=("Segoe UI", 8)).pack(anchor="w", padx=20, pady=6)
-    parity = Parity(lambda metin: kok.after(0, lambda: durum.set(metin)))
-    durum = tk.StringVar(value="")
+    parity = Parity(lambda metin: kok.after(0, lambda: ekran.durum_yaz(metin)))
 
     def dugme(ust_: tk.Misc, metin: str, komut, ana: bool = False) -> tk.Button:  # type: ignore[no-untyped-def]
+        """İkincil pencerelerin düğmesi (açık zemin)."""
         renk, uzeri, yazi = (mavi, mavi_koyu, "white") if ana else ("#E8EEF6", "#DCE5F0", lacivert)
         return tk.Button(ust_, text=metin, command=komut, bg=renk, fg=yazi, activebackground=uzeri, activeforeground=yazi, relief="flat",
                          bd=0, padx=16, pady=7, cursor="hand2", font=("Segoe UI Semibold" if ana else "Segoe UI", 10))
 
-    def baglanti(ust_: tk.Misc, metin: str, komut) -> tk.Label:  # type: ignore[no-untyped-def]
-        etiket = tk.Label(ust_, text=metin, fg=mavi, bg="white", cursor="hand2", font=("Segoe UI", 9, "underline"))
-        etiket.bind("<Button-1>", lambda _olay: komut())
-        return etiket
-
-    def temizle() -> None:
-        for cocuk in govde.winfo_children():
-            cocuk.destroy()
-
-    def baslik(metin: str, alt: str = "") -> None:
-        ttk.Label(govde, text=metin, style="Baslik.TLabel").pack(anchor="w")
-        if alt:
-            ttk.Label(govde, text=alt, wraplength=440, justify="left").pack(anchor="w", pady=(6, 14))
-
     def calisiyor_ekrani() -> None:
-        temizle()
-        baslik("Parity çalışıyor", "Tarayıcıda açıldı. Açılmadıysa aşağıdaki düğmeye basın.")
-        satir = ttk.Frame(govde)
-        satir.pack(anchor="w", pady=(0, 14))
-        dugme(satir, "Parity'yi aç", lambda: webbrowser.open(parity.sunucu.adres), ana=True).pack(side="left")
-        dugme(satir, "Yedek al", yedek_al_tikla).pack(side="left", padx=8)
-        dugme(satir, "Kapat", kapat_sor).pack(side="left")
-        ttk.Label(govde, text="Bu pencere açık kaldıkça Parity çalışır. Kapat'a basınca güvenle kapanır; günün yedeği kendiliğinden alınır.",
-                  style="Soluk.TLabel", wraplength=440).pack(anchor="w")
-        ttk.Label(govde, text=f"Adres: {parity.sunucu.adres}   ·   Sürüm: {surum()}", style="Soluk.TLabel").pack(anchor="w", pady=(4, 0))
-        baglantilar = ttk.Frame(govde)
-        baglantilar.pack(anchor="w", pady=(10, 0))
-        baglanti(baglantilar, "Şifremi unuttum", sifre_penceresi).pack(side="left")
-        baglanti(baglantilar, yedek_listesi.PENCERE_BASLIGI, geri_donus_tikla).pack(side="left", padx=(16, 0))  # T-73
-        ttk.Label(govde, textvariable=durum, style="Soluk.TLabel", wraplength=440).pack(anchor="w", pady=(8, 0))
-        durum.set("")
+        eylemler = {"ac": lambda: webbrowser.open(parity.sunucu.adres), "yedek": yedek_al_tikla, "kapat": kapat_sor,
+                    "sifre": sifre_penceresi, "geri_donus": geri_donus_tikla}  # T-73: yedekten geri dön
+        ekran.calisiyor(parity.sunucu.adres, surum(), eylemler,
+                        "Bu pencere açık kaldıkça Parity çalışır. Kapat'a basınca güvenle kapanır; günün yedeği kendiliğinden alınır.",
+                        yedek_listesi.PENCERE_BASLIGI)
 
-    def bekleme_ekrani(metin: str, ust_baslik: str = "Parity açılıyor") -> None:
-        temizle()
-        baslik(ust_baslik, metin)
-        cubuk = ttk.Progressbar(govde, mode="indeterminate", length=400)
-        cubuk.pack(anchor="w", pady=(0, 10))
-        cubuk.start(12)
-        ttk.Label(govde, textvariable=durum, style="Soluk.TLabel", wraplength=420).pack(anchor="w")
+    def bekleme_ekrani(metin: str, ust_baslik: str = "Parity açılıyor", sahne: str = "acilis") -> None:
+        ekran.bekleme(ust_baslik, metin, sahne)
 
     def hata_ekrani(neden: str) -> None:
-        temizle()
-        baslik("Parity açılamadı", f"Neden: {neden}")
-        ttk.Label(govde, text=f"Ayrıntı günlükte: {GUNLUK}", style="Soluk.TLabel", wraplength=420).pack(anchor="w", pady=(0, 12))
-        dugme(govde, "Kapat", lambda: (parity.kapat(), kok.destroy())).pack(anchor="w")
+        ekran.hata(neden, str(GUNLUK), lambda: (parity.kapat(), kok.destroy()))
 
     def arka_planda(is_, bitince) -> None:  # type: ignore[no-untyped-def]
         def calis() -> None:
@@ -804,54 +762,42 @@ def pencere(kilit) -> None:  # type: ignore[no-untyped-def]
 
     def ilk_kurulum_ekrani(yalniz_sifre: bool = False) -> None:
         paket = paket_bilgisi()
-        temizle()
-        baslik("Parity'ye hoş geldiniz", karsilama_metni(VERI) if not yalniz_sifre else "Kurulumu tamamlamak için şifrenizi yazın.")
-        alanlar = ttk.Frame(govde)
-        alanlar.pack(anchor="w", fill="x")
-        degerler: dict[str, tk.StringVar] = {}
         satirlar = ([("ad", "Adınız soyadınız", paket.get("ad_soyad", ""), False),
                      ("kullanici", "Kullanıcı adı", paket.get("kullanici_adi", ""), False)] if not yalniz_sifre else [])
         satirlar += [("sifre", "Şifre (en az 12 karakter)", "", True)] + ([] if yalniz_sifre else [("tekrar", "Şifre (tekrar)", "", True)])
-        for i, (anahtar, etiket, deger, gizli_mi) in enumerate(satirlar):
-            ttk.Label(alanlar, text=etiket).grid(row=i, column=0, sticky="w", pady=4, padx=(0, 12))
-            degerler[anahtar] = tk.StringVar(value=deger)
-            ttk.Entry(alanlar, textvariable=degerler[anahtar], width=30, show="•" if gizli_mi else "").grid(row=i, column=1, sticky="w")
-        if not yalniz_sifre:
-            ttk.Label(govde, text="Aynı şifre 'yonetici' kullanıcısı için de geçerlidir (hesap listesi ve ayarlar için).",
-                      style="Soluk.TLabel", wraplength=420).pack(anchor="w", pady=(8, 0))
-        uyari = ttk.Label(govde, text="", style="Hata.TLabel", wraplength=420)
-        uyari.pack(anchor="w", pady=(6, 0))
 
-        def gonder() -> None:
-            sifre = degerler["sifre"].get()
+        def gonder(degerler: dict[str, str]) -> None:
+            sifre = degerler["sifre"]
             if yalniz_sifre:
                 kayit = ayarlar()
                 bilgi = IlkBilgi(kayit.get("ilk_kullanici") or paket.get("kullanici_adi", ""),
                                  kayit.get("ilk_ad_soyad") or paket.get("ad_soyad", ""), sifre)
             else:
-                bilgi = IlkBilgi(degerler["kullanici"].get().strip(), degerler["ad"].get().strip(), sifre)
+                bilgi = IlkBilgi(degerler["kullanici"].strip(), degerler["ad"].strip(), sifre)
                 if not bilgi.kullanici_adi or not bilgi.ad_soyad:
-                    uyari.configure(text="Ad soyad ve kullanıcı adı boş olamaz.")
+                    ekran.uyari("Ad soyad ve kullanıcı adı boş olamaz.")
                     return
                 if bilgi.kullanici_adi.casefold() == YONETICI:
-                    uyari.configure(text="Bu kullanıcı adı ayrılmış; başka bir ad yazın.")
+                    ekran.uyari("Bu kullanıcı adı ayrılmış; başka bir ad yazın.")
                     return
-                if sifre != degerler["tekrar"].get():
-                    uyari.configure(text="İki şifre aynı değil.")
+                if sifre != degerler["tekrar"]:
+                    ekran.uyari("İki şifre aynı değil.")
                     return
             if len(sifre) < EN_KISA_SIFRE or len(sifre.encode("utf-8")) > 72:
-                uyari.configure(text="Şifre en az 12 karakter olmalı.")
+                ekran.uyari("Şifre en az 12 karakter olmalı.")
                 return
             ac(bilgi)
 
-        dugme(govde, "Kur ve başlat" if not yalniz_sifre else "Devam", gonder, ana=True).pack(anchor="w", pady=(12, 0))
+        ekran.ilk_kurulum(karsilama_metni(VERI) if not yalniz_sifre else "Kurulumu tamamlamak için şifrenizi yazın.", satirlar,
+                          None if yalniz_sifre else "Aynı şifre 'yonetici' kullanıcısı için de geçerlidir (hesap listesi ve ayarlar için).",
+                          "Kur ve başlat" if not yalniz_sifre else "Devam", gonder)
 
     def yedek_al_tikla() -> None:
-        durum.set("Yedek alınıyor…")
+        ekran.durum_yaz("Yedek alınıyor…")
 
         def is_() -> None:
             dosya = parity.yedek("elle")
-            kok.after(0, lambda: (durum.set(f"Yedek alındı: {dosya.name}"), os.startfile(str(YEDEK))))  # noqa: S606
+            kok.after(0, lambda: (ekran.durum_yaz(f"Yedek alındı: {dosya.name}"), os.startfile(str(YEDEK))))  # noqa: S606
         threading.Thread(target=lambda: _guvenli(is_), daemon=True).start()
 
     def _guvenli(is_) -> None:  # type: ignore[no-untyped-def]
@@ -859,7 +805,7 @@ def pencere(kilit) -> None:  # type: ignore[no-untyped-def]
             is_()
         except Exception as hata:  # noqa: BLE001
             gunluk.exception("işlem başarısız")
-            kok.after(0, lambda metin=f"Olmadı: {hata}": durum.set(metin))
+            kok.after(0, lambda metin=f"Olmadı: {hata}": ekran.durum_yaz(metin))
 
     def sifre_penceresi() -> None:
         ust = tk.Toplevel(kok)
@@ -932,7 +878,7 @@ def pencere(kilit) -> None:  # type: ignore[no-untyped-def]
             return
         calisiyor_ekrani()
         if hata is None:
-            durum.set(basari or "")
+            ekran.durum_yaz(basari or "")
             messagebox.showinfo(yedek_listesi.PENCERE_BASLIGI, basari or "")
         else:
             messagebox.showwarning(yedek_listesi.OLMADI_BASLIGI, hata.metin)
@@ -946,7 +892,8 @@ def pencere(kilit) -> None:  # type: ignore[no-untyped-def]
         kapat()
 
     def kapat() -> None:
-        bekleme_ekrani("Parity güvenle kapanıyor…")
+        # 🔴 20.11: başlık "Parity açılıyor" diyordu (bekleme ekranının varsayılan başlığı) — alttaki satır "güvenle kapanıyor" derken
+        bekleme_ekrani("Parity güvenle kapanıyor…", "Parity kapanıyor", "kapaniyor")
         arka_planda(parity.kapat, kok.destroy)
 
     def dur_izle() -> None:
@@ -956,7 +903,7 @@ def pencere(kilit) -> None:  # type: ignore[no-untyped-def]
         kok.after(1000, dur_izle)
 
     kok.protocol("WM_DELETE_WINDOW", kapat_sor)
-    kok.geometry("+%d+%d" % (kok.winfo_screenwidth() // 2 - 240, kok.winfo_screenheight() // 3 - 120))
+    kok.geometry("+%d+%d" % (kok.winfo_screenwidth() // 2 - ekran.p(260), kok.winfo_screenheight() // 3 - ekran.p(140)))
     if parity.ilk_kurulum_gerekli():
         # İlk yönetici oluştuysa (önceki açılış yarıda kaldı) yalnız şifre sorulur; oluşmadıysa bütün form
         ilk_kurulum_ekrani(yalniz_sifre=bool(ayarlar().get("ilk_kayitlar", {}).get("yonetici")))

@@ -80,6 +80,16 @@ class Ayarlar:
     # iş günüyse, bir önceki mutabakat günü kapanmamış şirketler ekranın üstünde şeritle hatırlatılır (mutabakat/hatirlatma_api.py). Yeni
     # özellik KAPALI başlar (AGENTS kural 8): kapalıyken adres {"acik": false}, oturum gövdesinde alan yok, ekran hiç sormaz.
     gun_sonu_hatirlatmasi: bool = False
+    # T-207 yeni tasarım (Mehmet 19.11.2026: "özellik listesini çıkar, taşımaya başlayalım"): üst yönetim vitrininde onaylanan görünüşün
+    # (docs/tasarim/vitrin) çalışan ekranlara PARÇA PARÇA taşınması. Tek anahtar; KAPALI başlar (AGENTS kural 8): kapalıyken oturum
+    # gövdesinde alan yok, ekran bugünküyle birebir aynı. Açıkken yalnız taşınmış parçalar yeni görünüşle çizilir; taşınmamış her özellik
+    # eski görünüşüyle çalışır — hiçbir özellik çıkmaz (liste ve durum: docs/tasarim/ozellik-listesi.md). Sunucunun hesabı, uçları ve
+    # yetkileri bu anahtarla DEĞİŞMEZ: yalnız ekran farklı çizer.
+    yeni_tasarim: bool = False
+    # T-207 parça 12 — el işinin günlük süresi, dakika (EL_ISI_DAKIKA; 1–1440). Pano'nun "kazanılan süre"si YALNIZ bu verildiyse hesaplanır
+    # (mutabakat/hazirlik_suresi.py): ölçülen her gün için (el işi − ölçülen). Varsayılanı YOK (None): "günde 3 saat" rakamı süreç
+    # sahibiyle doğrulanmadan ekrana kazanç yazılmaz. Yalnız YENI_TASARIM açıkken anlamı vardır (hazırlık süresi o görünüşün parçası).
+    el_isi_dakika: int | None = None
     # T-201 talimat klasörü (Tuğçe 01.11 §4/§6/§7; Mehmet 01.11.2026): hazine talimatlarının durduğu klasörün yolu (ağ paylaşımı olabilir).
     # Doluysa Yükle adımında "Talimatları klasörden al": adında _IN_ / _FX_ geçen ve tarihi günün listesindeki valör / işlem tarihine (+2
     # gün) uyan dosyalar açılır, şirketin unvanı geçenler güne eklenir (mutabakat/talimat_toplama.py). TALIMAT_KONTROLU açık olmalı. Boş =
@@ -124,6 +134,13 @@ def _talimat_klasoru(kaynak: Mapping[str, str]) -> str:
     if yol and not _evet_hayir(kaynak, "TALIMAT_KONTROLU", False):
         raise AyarEksik("TALIMAT_KLASORU verilmişse TALIMAT_KONTROLU açık olmalı (klasörden alınan talimatlar okunur, karşılaştırılır)")
     return yol
+
+
+def _el_isi_dakika(kaynak: Mapping[str, str]) -> int | None:
+    """EL_ISI_DAKIKA: boşsa None (kazanılan süre hesaplanmaz); doluysa 1–1440 arası tam sayı, değilse açık hata (sessizce yok sayılmaz)."""
+    if not kaynak.get("EL_ISI_DAKIKA", "").strip():
+        return None
+    return _tam_sayi(kaynak, "EL_ISI_DAKIKA", 0, 1, 24 * 60)
 
 
 def _evet_hayir(kaynak: Mapping[str, str], ad: str, varsayilan: bool) -> bool:
@@ -204,6 +221,8 @@ def ayarlari_oku(ortam: Mapping[str, str] | None = None) -> Ayarlar:
         yonetici_ozeti=_evet_hayir(kaynak, "YONETICI_OZETI", False),
         yonetici_ozeti_alicilar=kaynak.get("YONETICI_OZETI_ALICILAR", "").strip(),
         gun_sonu_hatirlatmasi=_evet_hayir(kaynak, "GUN_SONU_HATIRLATMASI", False),
+        yeni_tasarim=_evet_hayir(kaynak, "YENI_TASARIM", False),
+        el_isi_dakika=_el_isi_dakika(kaynak),
         talimat_klasoru=_talimat_klasoru(kaynak),
         **_sabah_ayarlari(kaynak),  # type: ignore[arg-type]
     )

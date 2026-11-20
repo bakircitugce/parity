@@ -12,6 +12,8 @@ Adımlar canlı (ilerleme.py, iş "sabah": posta_cekiliyor → posta_kaydediliyo
 - Karşılaştırma teyidi beklemez (T-120). Bu turda günün dosyaları değişmediyse (geçerli sonuç duruyorsa) YENİDEN ÇALIŞTIRILMAZ
   ("degismedi"): ikinci basış verilmiş onayları düşürmesin. T-Base raporu yoksa (sabah çoğunlukla henüz yüklenmemiştir) karşılaştırma
   "yapilamadi" olur, kodu ekranda cümle — e-postalar yine yüklenmiştir.
+- T-206 (Mehmet 19.11.2026, "tek tuş"): talimat klasörü tanımlıysa (TALIMAT_KLASORU) yüklemeden sonra, karşılaştırmadan önce hazine
+  talimatları da klasörden alınır (talimat_adimi.py); alınamazsa sabah durmaz, nedeni cevabın `talimatlar` alanında. Ayar boşken alan yok.
 - Sonuç: sayılar, maskeli gönderen alan adları, hata kodları, karşılaştırmanın durumu; aynı özet denetim kaydına (sabah_baslatildi).
   E-posta adresi, konu ve içerik sabahın ne günlük satırına ne denetim kaydına ne cevabına girer (sabah/__init__.py, gizlilik).
   sabah_baslatildi yalnız BAŞARILI çalışmanın sonunda yazılır: ekran o günün düğmesine bundan "E-postaları yeniden kontrol et" der
@@ -52,7 +54,7 @@ from ..mutabakat.saklama import en_eski_ekstre_tarihi
 from ..mutabakat.sorgular import calisma_ozeti
 from ..okuyucular import eposta
 from ..rapor.stil import TURKIYE_SAATI
-from . import adli_kopya, gun_karari, gun_klasoru, secim
+from . import adli_kopya, gun_karari, gun_klasoru, secim, talimat_adimi
 from .kaynak import POSTA_KAYDEDILEMEDI, Pencere, PostaBaglantisi, PostaHatasi, PostaKaynagi, PostaOgesi
 from .kok import etkin_kok
 from .pencere import arama_penceresi, ayardan
@@ -117,6 +119,9 @@ def _baslat(bag: psycopg.Connection, gun: Gun, kullanici: Kullanici, adres: str,
     for sira, yol in enumerate(yuklenecek, start=1):
         ilerleme.adim(gun, "posta_yukleniyor", sira=sira, toplam=len(yuklenecek))
         _yukle(bag, gun, kullanici, adres, ayarlar, DOSYA_KAYNAGI[kaynak.tur], yol, sayac)
+    # T-206: talimat klasörü tanımlıysa talimatlar da alınır (karşılaştırmadan önce: eklenenler aynı basışta eşleşir); tanımsızsa None
+    talimat = talimat_adimi.calistir(bag, gun, kullanici, adres, ayarlar)
+    talimat_alani = {} if talimat is None else {"talimatlar": talimat}
     karsilastirma = _karsilastir(bag, gun, kullanici, adres)
     # T-188 klasör yarısı (ayar EKSTRE_ADI_KLASORDE, kapalı başlar): Excel'deki simgelerle AYNI belgeler, aynı görünen adla
     # EKSTRELER/ADLI altına; asıl e-postalar değişmez (adli_kopya.py). Kapalıyken gövdede alan yok.
@@ -127,6 +132,7 @@ def _baslat(bag: psycopg.Connection, gun: Gun, kullanici: Kullanici, adres: str,
         "pencere": {"baslangic": pencere.baslangic.isoformat(timespec="minutes"), "bitis": pencere.bitis.isoformat(timespec="minutes")},
         "epostalar": sayac.disari(), "gondericiler": _alanlar(sayac.alinan), "atlananGondericiler": _alanlar(sayac.atlanan),
         "hatalar": [{"kod": k, "sayi": n} for k, n in sorted(sayac.hatalar.items())], "karsilastirma": karsilastirma, **kopyalar,
+        **talimat_alani,
     }
     calisma = karsilastirma["calisma"]
     denetim.yaz(bag, "sabah_baslatildi", kullanici_id=kullanici.id, kullanici_adi=kullanici.kullanici_adi, nesne=gun.etiket, adres=adres,
@@ -134,6 +140,7 @@ def _baslat(bag: psycopg.Connection, gun: Gun, kullanici: Kullanici, adres: str,
                          "gonderici_sayisi": len(liste),
                          "sayilar": sayac.disari(), "gondericiler": govde["gondericiler"], "atlanan_gondericiler": govde["atlananGondericiler"],
                          "hatalar": dict(sayac.hatalar), **{"adli_kopyalar": v for v in kopyalar.values()},
+                         **({} if talimat is None else {"talimatlar": talimat_adimi.denetim_ozeti(talimat)}),
                          "karsilastirma": {"durum": karsilastirma["durum"], "kod": karsilastirma["kod"],
                                                                             "calisma": calisma["id"] if isinstance(calisma, dict) else None}})
     bag.commit()

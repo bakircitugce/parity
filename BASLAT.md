@@ -1,6 +1,6 @@
 # Parity — başlatma
 
-Sürüm: bkz. `surum.txt` (bu sürüm: `0.1.0-20261102.*` — yeni görünüm: tam boy menü, Bugün özet kutuları, Gün ekranında başlangıç kartı ve kesim saatine geri sayım, Pano grafikleri).
+Sürüm: bkz. `surum.txt` (bu sürüm: `0.1.0-20261120.*` — yeni tasarım: Bugün, Pano, Aylık, Hesaplar ve Ayarlar yeni düzende; karşılaştırma sahnesi; yeni başlatıcı penceresi ve simge).
 
 ## İlk kez (bir kere)
 1. PyCharm → alttaki **Terminal** → şu iki satır (her birinden sonra Enter):
@@ -22,10 +22,20 @@ Sürüm: bkz. `surum.txt` (bu sürüm: `0.1.0-20261102.*` — yeni görünüm: t
 3. Yeniden aç. Verileriniz (`C:\Parity\veri`) korunur; yeni sürümün veritabanı adımları açılışta kendiliğinden uygulanır.
 
 ## Temiz kurulum (program klasörü bozulduysa)
-Program klasörünü elle değiştirmek `git pull`'u bozar. O zaman: Parity'yi kapatın → Terminal: `cd C:\Parity` → `ren uygulama uygulama_eski`
-→ yukarıdaki `git clone` satırı → `C:\Parity\uygulama\Parity.cmd`. Verileriniz (`C:\Parity\veri`) yerinde kalır, şifreniz değişmez.
+Program klasörünü elle değiştirmek `git pull`'u bozar. O zaman: Parity'yi kapatın → Terminal: `cd C:\Parity` → `ren uygulama uygulama_eski_20261120`
+(eski klasör silinmez, kenarda durur) → yukarıdaki `git clone` satırı → `C:\Parity\uygulama\Parity.cmd`. Verileriniz (`C:\Parity\veri`) yerinde kalır, şifreniz değişmez.
 
-## Bu sürümde yeni (Kasım 2026)
+## Bu sürümde yeni (20 Kasım 2026)
+- **Yeni tasarım** (açık): Bugün'de günün cümlesi ve halkası, dört gösterge, "Karşılaştırmayı izle" — karşılaştırma adım adım bir sahnede oynar
+  (dosyalar, ekstreler, üç bakiye, sonuç); "Mutabakata başla" lacivert kartın içinde, iş sürerken tam ekran canlı sahne. Pano'nun üstünde dönemin
+  tek cümlesi ve dört kutu (sekmeler aşağıda), Aylık'ta ay sonu kartı ve banka × gün ısı haritası, Hesaplar'da süzgeçler (yükleme sağdaki
+  panelde), Ayarlar'da önce okunur özet (değiştirmek "Ayarları değiştir" ile). Sonuç satırının ayrıntısı sağdan açılan "neden tutmuyor" panelinde.
+  Hiçbir özellik çıkmadı; sayılar yine sunucudan.
+- **Başlatıcı penceresi** yeni görünüşte (lacivert; SAP, T-Base ve banka çizgileri Parity işaretinde buluşur), **simge** lacivert kare.
+  Düğmeler aynı: Parity'yi aç, Yedek al, Kapat, Şifremi unuttum, Yedekten geri dön.
+- **Talimatları klasörden al** büyük ağ klasöründe artık takılmaz; **Mutabakata başla** talimatları da alır ve aynı basışta karşılaştırır.
+
+## Önceki sürümde yeni (2 Kasım 2026)
 - Yükle adımında **Talimatları klasörden al**: Treasury `Archive_New` klasöründeki `_IN_` / `_FX_` talimatlarından günün listesindeki
   tarihlere (+2 gün) uyan ve PMPS unvanı geçenler güne eklenir; klasör yalnız okunur.
 - Sonuç adımında vadeli (ve döviz listesi yüklüyse döviz) satırları talimatla karşılaştırılır (**Talimat** sütunu).

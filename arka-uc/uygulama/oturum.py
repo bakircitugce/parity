@@ -127,9 +127,19 @@ def cikis(istek: Request, cevap: Response, bag: psycopg.Connection = Depends(bag
 
 
 @yonlendirici.get("/api/oturum/ben")
-def ben(istek: Request, kullanici: Kullanici = Depends(gecerli_kullanici)) -> dict[str, object]:
-    """Oturumdaki kullanıcı; oturum yoksa 401. Gövde girişinkiyle aynı (oturum_govdesi)."""
-    return oturum_govdesi(kullanici, istek.app.state.ayarlar)
+def ben(istek: Request, bag: psycopg.Connection = Depends(baglanti)) -> dict[str, object]:
+    """Oturumdaki kullanıcı; oturum yoksa 401. Gövde girişinkiyle aynı (oturum_govdesi).
+    T-207 parça 10: açılış perdesi ve giriş ekranı kimse içeride değilken çizilir; yeni tasarım açıksa (ayar YENI_TASARIM) ekran bunu
+    oturumsuz cevabın ek alanından öğrenir ("yeniTasarim": true — hatalar.py'nin ek alan düzeni). Kapalıyken 401 gövdesi bugünküyle
+    aynıdır: yalnız {kod, mesaj}. Alan yalnız görünüşü söyler; kimlik, yetki ya da veri taşımaz."""
+    ayar: Ayarlar = istek.app.state.ayarlar
+    try:
+        kullanici = gecerli_kullanici(istek, bag)
+    except UygulamaHatasi as hata:
+        if hata.durum == 401 and ayar.yeni_tasarim:
+            raise UygulamaHatasi(401, hata.kod, hata.mesaj, yeniTasarim=True) from None
+        raise
+    return oturum_govdesi(kullanici, ayar)
 
 
 def oturum_govdesi(kullanici: Kullanici, ayar: Ayarlar) -> dict[str, object]:
@@ -137,7 +147,8 @@ def oturum_govdesi(kullanici: Kullanici, ayar: Ayarlar) -> dict[str, object]:
     zorunluyken (ayar FOTOGRAF_ZORUNLU) yönetici dışındaki kişide "fotografZorunlu": true — ekran fotoğrafı olmayana önce yükleme
     sayfasını açar (kapı ekrandadır: fotoğraf bir güvenlik denetimi değil, kimin ne yaptığını göstermek içindir). Kapalıyken gövde aynen.
     T-200: gün sonu hatırlatması açıkken "gunSonuHatirlatmasi": true — ekran yalnız bu varsa /api/hatirlatma'yı sorar (kapalı kurulumda
-    fazladan istek yok)."""
+    fazladan istek yok). T-207: yeni tasarım açıkken (ayar YENI_TASARIM) "yeniTasarim": true — ekran taşınmış parçaları yeni görünüşle
+    çizer; kapalıyken alan HİÇ yok (gövde bugünküyle aynı, ekran değişmez)."""
     govde = sabah_ayar.oturuma_ekle(kullanici.disari(), ayar)
     if ayar.fotograf_zorunlu and kullanici.rol != "yonetici":
         govde["fotografZorunlu"] = True
@@ -145,4 +156,6 @@ def oturum_govdesi(kullanici: Kullanici, ayar: Ayarlar) -> dict[str, object]:
         govde["gunSonuHatirlatmasi"] = True
     if ayar.talimat_klasoru:  # T-201: ekran Yükle adımında "Talimatları klasörden al" kartını yalnız bu varsa çizer
         govde["talimatKlasoru"] = True
+    if ayar.yeni_tasarim:  # T-207: yalnız görünüş; sunucunun davranışı aynı
+        govde["yeniTasarim"] = True
     return govde

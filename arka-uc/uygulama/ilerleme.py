@@ -13,6 +13,8 @@ Adımlar (sırayla): dosya_okunuyor (dosya, sira, toplam) → hesaplar_baglaniyo
 Sabah tek tuş (T-135, iş "sabah"): posta_cekiliyor → posta_kaydediliyor (sira, toplam) → posta_yukleniyor (sira, toplam); sonra
 karşılaştırma kendi işini ("calistirma") açar — ekran bunu sabahın son adımı sayar (arayuz gun/sabahIlerleme.ts). Değerlerde e-posta
 adresi, konu ya da dosya adı YOK: yalnız sayılar (gizlilik).
+T-206: talimat klasörü tanımlıysa yüklemeden sonra talimatlar_aliniyor (sira, toplam: klasörden okunan talimat dosyası); bu adım sürerken
+günün okuması (dosya_okunuyor …) da "sabah" işinin içinde geçer — ekran onları talimat adımının parçası sayar (sabahIlerleme.ts).
 """
 
 from __future__ import annotations
@@ -25,7 +27,7 @@ from .mutabakat.gun import Gun
 
 ISLER = ("okuma", "calistirma", "sabah")
 ADIMLAR = ("dosya_okunuyor", "hesaplar_baglaniyor", "dogrulaniyor", "karsilastiriliyor", "kaydediliyor", "tamamlandi",
-           "posta_cekiliyor", "posta_kaydediliyor", "posta_yukleniyor")
+           "posta_cekiliyor", "posta_kaydediliyor", "posta_yukleniyor", "talimatlar_aliniyor")
 
 
 @dataclass

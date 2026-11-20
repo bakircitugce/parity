@@ -9,21 +9,17 @@ Talimatları klasörden alma ucu (T-201) — POST /api/gunler/{tarih}/talimatlar
 
 from __future__ import annotations
 
-import logging
-
 import psycopg
 from fastapi import APIRouter, Depends, Request
 
-from .. import denetim
 from ..hatalar import UygulamaHatasi
 from ..kullanicilar import Kullanici
 from ..oturum import istemci_adresi, rol_gerekli
 from ..sirketler import gunu_coz
 from ..veritabani import baglanti
 from .gun import Gun
-from .talimat_toplama import topla
+from .talimat_toplama import topla, toplanamadi_yaz
 
-gunluk = logging.getLogger("parity.talimat")
 yonlendirici = APIRouter()
 YAZAN = rol_gerekli("hazirlayan", "yonetici")
 
@@ -42,8 +38,5 @@ def talimatlari_topla(istek: Request, gun: Gun = Depends(gunu_coz), kullanici: K
         return topla(bag, gun, kullanici, adres, istek.app.state.ayarlar)
     except UygulamaHatasi as hata:
         bag.rollback()
-        gunluk.warning("talimat klasörü: %s toplanamadı — %s", gun.etiket, hata.kod)
-        denetim.yaz(bag, "talimatlar_toplanamadi", kullanici_id=kullanici.id, kullanici_adi=kullanici.kullanici_adi, nesne=gun.etiket,
-                    ayrinti={**gun.denetim(), "kod": hata.kod}, adres=adres)
-        bag.commit()
+        toplanamadi_yaz(bag, gun, kullanici, adres, hata.kod)  # günlük + denetim; sabah tek tuş da aynı kaydı yazar (T-206)
         raise

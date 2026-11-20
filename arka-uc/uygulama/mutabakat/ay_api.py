@@ -27,6 +27,8 @@ Aylık mutabakat (T-87) — GET /api/aylar/{ay}?dil=tr|en : ayın bütün takvim
   toplu yükle"yi gösterir) ve HER gün öğesinde renk / renkNedeni / acikHesap (gun_rengi.py: takvim hücresinin rengi sunucunun
   kararıdır; mutabakat günü olmayan günde üçü de null). Kapalıyken bu alanların HİÇBİRİ yok: gövde bugünküyle birebir aynı
   (sözleşme dosyası ornek_ay_2026-09.json bayrak kapalı üretilir ve bunu ölçer).
+- T-207 parça 11 (ayar YENI_TASARIM): GET /api/aylar/{ay}/bankalar — ayın banka × gün görünümü (ay_bankalar.py); kapalıyken
+  {"acik": false}. Doğrulama sırası bu uçla aynı (oturum → şirket → ay); ay gövdesine (ve ay raporuna) hiçbir alan eklemez.
 """
 
 from __future__ import annotations
@@ -44,6 +46,7 @@ from ..aciklama import dil_sec
 from ..hatalar import UygulamaHatasi
 from ..sirketler import Sirket, secili_sirket
 from ..veritabani import baglanti
+from .ay_bankalar import ay_bankalari  # T-207 parça 11: banka × gün (yalnız YENI_TASARIM açıkken)
 from .ay_karti import ay_sonu_karti
 from .gun import Gun
 from .gun_rengi import BOS_ALANLAR, takvim_alanlari  # T-127: takvim hücresinin rengi (yalnız TOPLU_YUKLEME açıkken)
@@ -143,3 +146,14 @@ def ay_sayfasi(ay: str, istek: Request, dil: str = "tr", sirket: Sirket = Depend
     if ay_raporu_yalniz_yonetici(bag):
         govde["ayRaporuYalnizYonetici"] = True
     return govde
+
+
+@yonlendirici.get("/api/aylar/{ay}/bankalar")
+def ay_banka_gunleri(ay: str, istek: Request, sirket: Sirket = Depends(secili_sirket),
+                     bag: psycopg.Connection = Depends(baglanti)) -> dict[str, object]:
+    """Ayın banka × gün görünümü (T-207 parça 11). Ay her durumda doğrulanır (bozuk adres kapalı kurulumda da 422); ayar kapalıyken
+    veri okunmaz, {"acik": false} döner."""
+    yil, ay_no = ayi_coz(ay)
+    if not istek.app.state.ayarlar.yeni_tasarim:
+        return {"acik": False}
+    return {"acik": True, **ay_bankalari(bag, sirket, yil, ay_no)}
