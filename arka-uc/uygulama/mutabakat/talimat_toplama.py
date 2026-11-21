@@ -1,9 +1,10 @@
 """
 Talimatların klasörden alınması (T-201; Tuğçe 01.11 §4/§6/§7, Mehmet 01.11.2026) — ayar TALIMAT_KLASORU doluyken Yükle adımındaki
 "Talimatları klasörden al": günün T-Base listeleri okunur (vadeli satırlarının valörü, döviz satırlarının işlem tarihi), klasördeki
-adı uyan ve tarihi pencereye (tarih + 2 gün) düşen dosyalar açılır, şirketin unvanı geçenler güne eklenir (dosyalar.dosya_al: elle yükleme
-ile AYNI yol — tür tespiti, aynı dosya kuralı, denetim kaydı, teyidin düşmesi). Başka şirketin talimatı, talimat olmayan dosya ve açılamayan
-dosya atlanır ve SAYILIR (sessiz değil); sonra kişi karşılaştırmayı çalıştırır (talimat eşleştirme calistirma.py → islem_adimi).
+adı uyan ve tarihi pencereye (tarih + 2 gün) düşen dosyalar açılır, şirketin unvanı geçenler (vadelide: vadesi günün listesindeki bir
+vadeye uyanlar — T-215) güne eklenir (dosyalar.dosya_al: elle yükleme ile AYNI yol — tür tespiti, aynı dosya kuralı, denetim kaydı, teyidin
+düşmesi). Başka şirketin talimatı, başka günün vadelisinin talimatı, talimat olmayan dosya ve açılamayan dosya atlanır ve SAYILIR (sessiz
+değil); sonra kişi karşılaştırmayı çalıştırır (talimat eşleştirme calistirma.py → islem_adimi).
 - Klasör yalnız okunur; hiçbir şey taşınmaz, silinmez, yazılmaz.
 - Listesi olmayan günde arama yapılmaz (409 talimat_listesi_yok): pencere yokken bütün klasörü güne boşaltmak yanlış olurdu. Listeler
   klasörden ÖNCE okunur: liste yoksa ağ klasörüne hiç gidilmez (T-205).
@@ -23,6 +24,13 @@ dakikalar) ve ekranın 180 saniyelik beklemesi doluyordu. Bu yüzden:
 
 T-206 (Mehmet 19.11.2026: "tek tuş"): aynı iş sabah tek tuşun bir adımıdır (sabah/talimat_adimi.py) — `bildir` oradan canlı ilerlemeyi
 besler (kaçıncı dosya / kaç dosya okunacak); başarısız denemenin izi iki yerden de `toplanamadi_yaz` ile yazılır.
+
+🔴 T-215 (21.11.2026; Tuğçe: "vadeli olmasına rağmen talimat bulunamadı", 19.11'in ekranı): vadeliler gecelik ve vadesinde yeniden konuyor.
+Dosya tarihi penceresi (tarih + 2 gün) bu yüzden ertesi günlerin vadelilerinin talimatlarını da getiriyordu; güne girip her gün "T-Base'de
+karşılığı yok" uyarısı oluyorlardı (Tuğçe'nin gönderdiği 19.11 tarihli QNB talimatı 20.11'de dolan vadelinin talimatıydı). Vadeli talimat
+artık yalnız VADESİ günün listesindeki bir vadeye eşitse güne alınır; değilse `baska_gun` nedeniyle, talimatın vadesiyle atlanır ve sayılır —
+kendi vadesinin gününde o günün penceresiyle bulunur. Vadesi bugün olup T-Base'de satırı olmayan talimat yine alınır (gerçek "karşılığı yok"
+uyarısı kaybolmaz); okunamayan talimat ve döviz talimatı burada elenmez (güne girer, okunamazlık karşılaştırmada uyarı olur).
 """
 
 from __future__ import annotations
@@ -31,6 +39,7 @@ import logging
 import os
 import time
 from collections.abc import Callable
+from datetime import date
 from pathlib import Path
 
 import psycopg
@@ -42,13 +51,15 @@ from ..hatalar import UygulamaHatasi
 from ..kullanicilar import Kullanici
 from ..talimat import klasor as klasor_secimi
 from ..talimat import zarf
-from ..talimat.okuma import talimat_mi, unvan_gecer_mi
+from ..talimat.okuma import Talimat, TalimatHatasi, talimat_mi, unvan_gecer_mi
+from ..talimat.okuma import oku as talimat_oku
 from .gun import Gun
 from .okuma import gunu_oku
 from .sirket_adi import sirket_adi
 
 gunluk = logging.getLogger("parity.talimat")
 BASKA_SIRKET, TALIMAT_DEGIL, OKUNAMADI, YUKLENEMEDI = "baska_sirket", "talimat_degil", "okunamadi", "yuklenemedi"
+BASKA_GUN = "baska_gun"  # T-215: başka günün vadelisinin talimatı (olağan, uyarı değil; cevapta talimatın vadesiyle)
 # Ekran bu istekte 180 sn bekler (arayuz/src/api/talimatKlasoru.ts); cevap ondan ÖNCE dönsün diye iş 120 sn'de durur (son dosyanın
 # okunması ve kayıt için pay kalır). Değişirse ikisi birlikte.
 SURE_SINIRI_SN = 120.0
@@ -72,6 +83,20 @@ def _pdf(icerik: bytes) -> bytes | None:
     return pdf if pdf is not None and pdf.startswith(b"%PDF-") else None
 
 
+def _baska_gunun_vadesi(pdf: bytes, tur: str, vadeler: set[date]) -> date | None:
+    """T-215: vadeli talimatın vadesi günün listesindeki vadelerden biri değilse o vade (talimat başka günün işi), değilse None.
+    Okunamayan talimat (TalimatHatasi) ve döviz talimatı burada elenmez: güne girer, okunamazlık karşılaştırmada uyarı olur."""
+    if tur != "vadeli":
+        return None
+    try:
+        talimat = talimat_oku(pdf)
+    except TalimatHatasi:
+        return None
+    if not isinstance(talimat, Talimat) or talimat.vade in vadeler:
+        return None
+    return talimat.vade
+
+
 def toplanamadi_yaz(bag: psycopg.Connection, gun: Gun, kullanici: Kullanici, adres: str, kod: str) -> None:
     """Başarısız denemenin izi: günlük ve denetim kaydı (kod; dosya adı yok). Düğme (talimat_toplama_api.py) ve sabah tek tuş
     (sabah/talimat_adimi.py) aynı kaydı buradan yazar; çağıran önce `bag.rollback()` yapar."""
@@ -87,7 +112,9 @@ def topla(bag: psycopg.Connection, gun: Gun, kullanici: Kullanici, adres: str, a
     sure (bkz. dosya başı). `bildir(sıra, toplam)`: klasörden okunacak dosya sayısı belli olunca (0, toplam) ve her dosyadan önce."""
     basla = _saat()
     okuma = gunu_oku(bag, gun)  # listeler dosya başına okunur (OkunanDosya.islem / .doviz); okunamayan liste satırsızdır
-    vadeli = [s.valor_tarihi for d in okuma.islem_listeleri() if d.islem for s in d.islem.satirlar]
+    vadeli_satirlari = [s for d in okuma.islem_listeleri() if d.islem for s in d.islem.satirlar]
+    vadeli = [s.valor_tarihi for s in vadeli_satirlari]
+    vadeler = {s.vade_tarihi for s in vadeli_satirlari}  # T-215: vadeli talimat yalnız bu vadelerden birine aitse güne girer
     doviz = [s.islem_tarihi for d in okuma.doviz_listeleri() if d.doviz for s in d.doviz.satirlar]
     if not vadeli and not doviz:  # klasörden ÖNCE: liste yoksa ağa gidilmez (T-205)
         raise UygulamaHatasi(409, "talimat_listesi_yok", "Bu güne T-Base vadeli ya da döviz listesi yüklenmedi; talimat aramak için önce listeyi yükleyin")
@@ -129,6 +156,10 @@ def topla(bag: psycopg.Connection, gun: Gun, kullanici: Kullanici, adres: str, a
             continue
         if not unvan_gecer_mi(pdf, unvan):
             atlanan.append({"ad": aday.ad, "neden": BASKA_SIRKET})
+            continue
+        vade = _baska_gunun_vadesi(pdf, aday.tur, vadeler)
+        if vade is not None:  # T-215: ertesi günün (gecelik) vadelisinin talimatı — kendi vadesinin gününde aranır
+            atlanan.append({"ad": aday.ad, "neden": BASKA_GUN, "vade": vade.isoformat()})
             continue
         try:
             _, yeni = dosya_al(bag, icerik, aday.ad, gun, kullanici, adres, ayarlar.dosya_en_cok_mb, kaynak="klasor")

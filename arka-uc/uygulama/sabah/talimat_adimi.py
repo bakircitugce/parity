@@ -11,7 +11,9 @@ yerinde kalır (akis._karsilastir "degismedi").
   neden cevapta ve denetimde (talimatlar_toplanamadi) kalır, e-postalar ve karşılaştırma yoluna devam eder. Liste yüklenince düğmeye
   yeniden basmak yeter. Tek istisna gün arada kapandıysa (gun_kapali): yükleme adımındaki gibi iş durur.
 - Cevap yalnız sayılardır (dosya adı yok — ayrıntı Yükle adımındaki "Hazine talimatları" kartında): durum alindi | yapilamadi, kod,
-  bakilan, aday, yeni, zaten, baskaSirket, alinamayan (talimat değil / okunamadı / güne alınamadı), kalan (süre yetmeyen), sure.
+  bakilan, aday, yeni, zaten, baskaSirket, baskaGun (T-215: başka günün vadelisinin talimatı — olağan, kendi gününde aranır; "alınamayan"
+  uyarısına karışmaz, karışsaydı gecelik vadelide her sabah boş yere uyarı çıkardı), alinamayan (talimat değil / okunamadı / güne
+  alınamadı), kalan (süre yetmeyen), sure.
 - Canlı ilerleme: talimatlar_aliniyor (sıra / toplam: klasörden okunan dosya); günün okuması da bu adımın içindedir (ilerleme.py).
 """
 
@@ -44,10 +46,11 @@ def calistir(bag: psycopg.Connection, gun: Gun, kullanici: Kullanici, adres: str
     alinan: list[dict[str, object]] = sonuc["alinan"]  # type: ignore[assignment]
     atlanan: list[dict[str, object]] = sonuc["atlanan"]  # type: ignore[assignment]
     baska = sum(1 for a in atlanan if a["neden"] == talimat_toplama.BASKA_SIRKET)
+    baska_gun = sum(1 for a in atlanan if a["neden"] == talimat_toplama.BASKA_GUN)
     return {"durum": "alindi", "kod": None, "bakilan": sonuc["bakilan"], "aday": sonuc["aday"],
             "yeni": sum(1 for a in alinan if a["yeni"]), "zaten": sum(1 for a in alinan if not a["yeni"]),
-            "baskaSirket": baska, "alinamayan": len(atlanan) - baska, "kalan": len(sonuc["kalan"]),  # type: ignore[arg-type]
-            "sure": sonuc["sure"]}
+            "baskaSirket": baska, "baskaGun": baska_gun, "alinamayan": len(atlanan) - baska - baska_gun,
+            "kalan": len(sonuc["kalan"]), "sure": sonuc["sure"]}  # type: ignore[arg-type]
 
 
 def denetim_ozeti(talimat: dict[str, object]) -> dict[str, object]:
@@ -55,4 +58,4 @@ def denetim_ozeti(talimat: dict[str, object]) -> dict[str, object]:
     if talimat["durum"] != "alindi":
         return {"durum": talimat["durum"], "kod": talimat["kod"]}
     return {"durum": "alindi", "kod": None, "yeni": talimat["yeni"], "zaten": talimat["zaten"], "baska_sirket": talimat["baskaSirket"],
-            "alinamayan": talimat["alinamayan"], "kalan": talimat["kalan"]}
+            "baska_gun": talimat["baskaGun"], "alinamayan": talimat["alinamayan"], "kalan": talimat["kalan"]}

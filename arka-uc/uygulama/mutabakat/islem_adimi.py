@@ -159,16 +159,8 @@ def talimat_adimi(dosyalar: Sequence[tuple[int, str, bytes]], vadeli: VadeliAdim
         uyarilar += [Uyari(TALIMAT_TUTMUYOR, f"{adlar[e.dosya_id]}: {', '.join(_TALIMAT_ALAN_ADI.get(a, a) for a in e.tutmayan)}")
                      for e in grup if e.durum == "tutmuyor" and e.dosya_id is not None]
         uyarilar += [Uyari(TALIMAT_BIRDEN_COK, f"{liste}satır {e.satir_no}") for e in grup if e.durum == "birden_cok"]
-        paylasilan: dict[int, list[int]] = {}
-        for e in grup:
-            if e.durum == "paylasilan" and e.dosya_id is not None:
-                paylasilan.setdefault(e.dosya_id, []).append(e.satir_no)
-        uyarilar += [Uyari(TALIMAT_PAYLASILAN, f"{adlar[d]}: {liste}{', '.join(str(n) for n in nolar)}") for d, nolar in paylasilan.items()]
-        paylasilan: dict[int, list[int]] = {}
-        for e in grup:
-            if e.durum == "paylasilan" and e.dosya_id is not None:
-                paylasilan.setdefault(e.dosya_id, []).append(e.satir_no)
-        uyarilar += [Uyari(TALIMAT_PAYLASILAN, f"{adlar[d]}: {liste}{', '.join(str(n) for n in nolar)}") for d, nolar in paylasilan.items()]
+        # Paylaşılan talimat: dosya başına TEK uyarı, satır numaralarıyla. T-216 (21.11.2026): bu parça üç kez yazılmıştı (78bb658) ve
+        # aynı uyarı günün uyarılarına üç kez giriyordu (test_talimat.py ölçer).
         paylasilan: dict[int, list[int]] = {}
         for e in grup:
             if e.durum == "paylasilan" and e.dosya_id is not None:
