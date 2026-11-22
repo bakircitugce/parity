@@ -59,10 +59,13 @@ DOSYA_TURU = {  # T-98: Investment dökümü güne yüklenir; T-42: adı ne oldu
 # kendisi sessiz kalmasın diye: "eposta_yerine" = e-postada bu çalıştırmada kullanılmayan ek vardı, e-posta değil yalnız bu ek gömüldü.
 GOMME = {
     "tr": {"kendisi": "Gömüldü", "epostasiyla": "E-postasıyla gömüldü",
-           "eposta_yerine": "E-posta yerine bu ek gömüldü: e-postanın öteki ekleri bu çalıştırmada kullanılmadı", "gomulmedi": "Gömülmedi"},
+           "eposta_yerine": "E-posta yerine bu ek gömüldü: e-postanın öteki ekleri bu çalıştırmada kullanılmadı", "gomulmedi": "Gömülmedi",
+           "talimat_resmi": "Investment sayfasında sayfa resmi olarak (vadeliye bağlanan talimat)",  # T-217
+           "talimat_resmi_doviz": "FX sayfasında sayfa resmi olarak (döviz işlemine bağlanan talimat)"},
     "en": {"kendisi": "Embedded", "epostasiyla": "Embedded with its e-mail",
            "eposta_yerine": "Attachment embedded instead of its e-mail: the e-mail's other attachments were not used in this run",
-           "gomulmedi": "Not embedded"},
+           "gomulmedi": "Not embedded", "talimat_resmi": "As a page image on the Investment sheet (instruction matched to a time deposit)",
+           "talimat_resmi_doviz": "As a page image on the FX sheet (instruction matched to an FX transaction)"},
 }
 
 METIN = {

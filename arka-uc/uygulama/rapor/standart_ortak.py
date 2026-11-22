@@ -1,17 +1,22 @@
 """
 Standart Excel'in (T-116) sayfa dosyalarının ortak parçaları: sayfa adları, tabloların ilk satırı, T-Base yazımı (TL, dörtlü boşluklu
-IBAN), tutar hücresi, örnek satırın biçimini kopyalama, koşullu biçimin aralığını değiştirme.
+IBAN), tutar hücresi, örnek satırın biçimini kopyalama, koşullu biçimin aralığını değiştirme, resmi hücreye çapalama.
 
 Neden ayrı: standart.py (düzen, Daily Transactions, resimler, gömme) ve standart_islem.py (Investment / FX hücreleri) ikisi de bunları
 kullanır; ikisi birbirini içe aktarmasın diye tek kaynak burada (T-129'da standart.py 300 satırı aşınca bölündü). ekran_resmi.py de
-resme yazdığı hücreleri sayfayla aynı yazımla buradan alır.
+resme yazdığı hücreleri sayfayla aynı yazımla buradan alır; talimat_belgesi.py (T-217) talimat resimlerini resim_ekle ile koyar.
 """
 
 from __future__ import annotations
 
+import io
 from copy import copy
 
+from openpyxl.drawing.image import Image as Resim
+from openpyxl.drawing.spreadsheet_drawing import OneCellAnchor
 from openpyxl.formatting.formatting import ConditionalFormattingList
+from openpyxl.utils.cell import coordinate_to_tuple
+from openpyxl.utils.units import pixels_to_EMU
 from openpyxl.worksheet.worksheet import Worksheet
 
 from .stil import tutar_degeri
@@ -46,6 +51,19 @@ def ornek_bicimi_kopyala(ws: Worksheet, satir: int, sutunlar: range) -> None:
         return
     for sutun in sutunlar:
         ws.cell(row=satir, column=sutun)._style = copy(ws.cell(row=ILK_SATIR, column=sutun)._style)  # noqa: SLF001
+
+
+def resim_ekle(ws: Worksheet, png: bytes, hucre: str, ofset: tuple[int, int] = (0, 0)) -> None:
+    """PNG'yi gerçek piksel boyutuyla hücrenin sol üst köşesine (+ ofset: sütun, satır içi EMU) çapalar (sayfa.logo_ekle deseni;
+    çapa openpyxl'in hücre adresinden kurduğuyla aynı, yalnız uzaklık eklenir)."""
+    resim = Resim(io.BytesIO(png))
+    satir, sutun = coordinate_to_tuple(hucre)
+    capa = OneCellAnchor()
+    capa._from.row, capa._from.col = satir - 1, sutun - 1  # noqa: SLF001
+    capa._from.colOff, capa._from.rowOff = ofset  # noqa: SLF001
+    capa.ext.width, capa.ext.height = pixels_to_EMU(resim.width), pixels_to_EMU(resim.height)
+    resim.anchor = capa
+    ws.add_image(resim)
 
 
 def kosullu_bicimi_uzat(ws: Worksheet, eski: str, yeni: str) -> None:

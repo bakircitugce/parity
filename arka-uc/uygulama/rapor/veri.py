@@ -45,6 +45,7 @@ from ..mutabakat.onaylar import onay_durumu
 from ..mutabakat.sorgular import calisma_ozeti, calismanin_ozeti, gun_dosyalari, secimler, sonuc_satirlari
 from .belge_sirasi import EkstreBilgisi, sirala
 from .ekstre_adi import gorunen_ad
+from .talimat_belgesi import KULLANILAN_TALIMAT, resmi_konan_talimatlar
 
 if TYPE_CHECKING:  # standart.py ve paket.py bu dosyadan RaporVerisi alır; döngü olmasın diye türler burada, içe aktarma fonksiyonun içinde
     from .paket import KaynakDosya
@@ -101,6 +102,8 @@ def topla(bag: psycopg.Connection, gun: Gun, dil: str = "tr", islem_mutabakati: 
         islemler = (gun_islemleri(bag, gun, calisma, dil) if anlik is None
                     else gun_islemleri(bag, gun, calisma, dil, beyanlar=anlik["beyanlar"]))  # type: ignore[arg-type]
     gomme = _gomme_secimi(bag, calisma)[1]  # T-187: Dosyalar sayfasının "Standart Excel'de" sütunu, çalıştırmanın kendi satırlarından
+    if islem_mutabakati:  # T-217: satıra bağlanan talimat standart Excel'de sayfa resmi (Investment / FX; işlem sayfaları yalnız bayrak açıkken)
+        gomme.update(resmi_konan_talimatlar(bag, calisma))
     if anlik is not None:
         return RaporVerisi(gun.tarih, ozet, sonuc_satirlari(bag, calisma, dil), onay_durumu(bag, calisma), anlik["oklar"],  # type: ignore[arg-type]
                            True, _dosyalari_sirala(bag, anlik["dosyalar"], gomme), anlik["secimler"], gun.sirket_kodu, sirket_adi, islemler)  # type: ignore[arg-type]
@@ -161,16 +164,18 @@ def donem_tek_kademe_mi(bag: psycopg.Connection, sirket_idleri: list[int], bas: 
 
 # Kanıt paketine giren dosya (T-184): T-Base raporu, vadeli listesi ya da en az bir ekstresi çalıştırmanın sonuç satırlarındaki
 # (yani raporun ve standart Excel'in) bir IBAN'a ait olan dosya. Çok hesaplı belge bölünemez: hesaplarından biri raporda ise bütün girer.
+# T-217 (ürün sahibi 22.11: "asılları da paketine girsin"): çalıştırmanın bir T-Base satırına bağladığı talimat — kural talimat_belgesi'nde.
 _PAKETE_GIRER = (
     "(d.tur IN ('tbase_raporu', 'investment') OR EXISTS (SELECT 1 FROM ekstre e WHERE e.dosya_id = d.id AND e.iban IN "
-    "(SELECT h.iban FROM mutabakat m JOIN hesap h ON h.id = m.hesap_id WHERE m.calisma_id = %s)))")
+    f"(SELECT h.iban FROM mutabakat m JOIN hesap h ON h.id = m.hesap_id WHERE m.calisma_id = %s)) OR d.id IN ({KULLANILAN_TALIMAT}))")
 
 
 def kaynak_dosyalar(bag: psycopg.Connection, gun: Gun, calisma: int, dosya_idleri: list[int] | None = None) -> list[KaynakDosya]:
     """Kanıt paketinin kaynak dosyaları içerikleriyle, banka → IBAN → dosya numarası sırasında (T-189; numara 1'den bu sırayla) ve
     görünen adıyla (T-188; paketteki parça adı, yüklenen ad icindekiler.json'da) —
     günün dosyalarından yalnız T-Base raporu, vadeli listesi ve `calisma`nın sonuç satırlarındaki hesapların ekstreleri (okunmuş ama
-    yanlış gün, mükerrer ya da seçilmeyen kopya da: denetçi sorunlu satırın belgesini görsün). 🔴 T-184 (Tuğçe 10.10.2026): paket günün
+    yanlış gün, mükerrer ya da seçilmeyen kopya da: denetçi sorunlu satırın belgesini görsün) ve T-217'den beri çalıştırmanın bir T-Base
+    satırına bağladığı hazine talimatlarının asılları (satırsız ve okunamayan talimat girmez; talimat_belgesi.py). 🔴 T-184 (Tuğçe 10.10.2026): paket günün
     BÜTÜN dosyalarını koyuyordu; sabah tek tuşun ortak posta kutusundan getirdiği başka şirketin ekstreleri, listede olmayan hesaplar ve
     tanınmayan dosyalar da kanıta giriyordu. Bunlar raporun Dosyalar sayfasında adıyla ve icindekiler.json'da kalır, yalnız kaynak/'a
     konmaz. `dosya_idleri` (T-106 eski kapanış): o çalıştırmanın kullandığı dosyalar — dosya yalnız eklenir, içeriği değişmez; günden
@@ -180,11 +185,11 @@ def kaynak_dosyalar(bag: psycopg.Connection, gun: Gun, calisma: int, dosya_idler
 
     if dosya_idleri is not None:
         satirlar = bag.execute(f"SELECT d.id, d.ad, d.icerik FROM dosya d WHERE d.id = ANY(%s) AND {_PAKETE_GIRER} ORDER BY d.id",
-                               (list(dosya_idleri), calisma)).fetchall()
+                               (list(dosya_idleri), calisma, calisma)).fetchall()
     else:
         satirlar = bag.execute(
             f"SELECT d.id, d.ad, d.icerik FROM gun_dosyasi g JOIN dosya d ON d.id = g.dosya_id WHERE g.sirket_id = %s AND g.tarih = %s "
-            f"AND {_PAKETE_GIRER} ORDER BY d.id", (gun.sirket_id, gun.tarih, calisma)).fetchall()
+            f"AND {_PAKETE_GIRER} ORDER BY d.id", (gun.sirket_id, gun.tarih, calisma, calisma)).fetchall()
     bilgiler = _ekstre_bilgileri(bag, [int(k) for k, _, _ in satirlar])
     sirali = sirala(satirlar, lambda s: bilgiler.get(int(s[0]), []), lambda s: int(s[0]))
     return [KaynakDosya(no, str(ad), gorunen_ad(str(ad), bilgiler.get(int(k), [])), int(k), bytes(icerik))

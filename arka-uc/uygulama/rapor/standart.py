@@ -33,6 +33,8 @@ Sayfalar:
 - "Investment (Vadeli)" ve FX'in kontrol formülleri: standart_islem.py (T-Base vadeli listesi; Tuğçe'nin W:Z 6–14 ve AB 6–11
   formülleri veri olmasa da). Investment'ta satır varsa listenin Parity görünümü resim olarak tablonun (kontrol satırları dahil) 3
   altında F'de — 1–9 satırda F17 (Tuğçe'nin ekran görüntüsünün yeri: 05.08 E17, Eylül F17–F21); resim formüllerin üstüne binmez.
+  T-217: vadeli satırlarına bağlanan talimatların sayfa resmi o resmin altında, yan yana (talimat_belgesi.py; Tuğçe'nin elle yaptığı gibi);
+  döviz işlemlerine bağlananlarınki FX'te F6'daki görünümün altında.
 - "Loan (Kredi)", "FX (Döviz)": başlıklar ve Parameters; bu sürümde liste yok. F6'da (Tuğçe'nin resminin yeri) boş listenin Parity
   görünümü: sütun başlıkları + tek durum satırı ("işlem yok" beyanı ya da "kontrol edilmedi"; Loan/FX sayfasıyla aynı cümle, Türkçe).
 - Resimler yalnız T-Base verisi varken (sonuç yoksa hiç resim yok). Daily Transactions'a resim KONMAZ: oraya gomme.py OLE nesneleri
@@ -52,14 +54,12 @@ from pathlib import Path
 from typing import Sequence
 
 from openpyxl import load_workbook
-from openpyxl.drawing.image import Image as Resim
-from openpyxl.drawing.spreadsheet_drawing import OneCellAnchor
 from openpyxl.formatting.formatting import ConditionalFormattingList
 from openpyxl.formatting.rule import Rule
 from openpyxl.utils import get_column_letter
 from openpyxl.utils.cell import coordinate_to_tuple, range_boundaries
-from openpyxl.utils.units import pixels_to_EMU
 from openpyxl.worksheet.worksheet import Worksheet
+from PIL import Image
 
 from .ekran_resmi import baslik as resim_basligi
 from .ekran_resmi import bos_liste_png, tbase_tablosu_png, vadeli_tablosu_png
@@ -70,7 +70,8 @@ from .islem_sayfalari import _liste_durumu  # noqa: PLC2701 — Loan / FX sayfas
 from .simge_dizilisi import simge_yerleri
 from .standart_islem import kontrol_formulleri, vadeli_listesi, vadeli_sayfasi
 from .standart_ortak import (DOVIZ, EKRAN, GUNLUK, ILK_SATIR, KREDI, SAYFALAR, VADELI, iban_bosluklu, kosullu_bicimi_uzat,  # buradan da açık
-                             ornek_bicimi_kopyala, sayi, tbase_para_birimi)
+                             ornek_bicimi_kopyala, resim_ekle, sayi, tbase_para_birimi)
+from .talimat_belgesi import GomulecekTalimat, talimat_resimlerini_ekle
 from .veri import RaporVerisi
 
 SABLON = Path(__file__).with_name("sablon") / "standart.xlsx"
@@ -235,19 +236,6 @@ def _kopru(ws: Worksheet, adres: str) -> None:
         ws["B16"].hyperlink = adres
 
 
-def _resim_ekle(ws: Worksheet, png: bytes, hucre: str, ofset: tuple[int, int] = (0, 0)) -> None:
-    """PNG'yi gerçek piksel boyutuyla hücrenin sol üst köşesine (+ ofset: sütun, satır içi EMU) çapalar (sayfa.logo_ekle deseni;
-    çapa openpyxl'in hücre adresinden kurduğuyla aynı, yalnız uzaklık eklenir)."""
-    resim = Resim(io.BytesIO(png))
-    satir, sutun = coordinate_to_tuple(hucre)
-    capa = OneCellAnchor()
-    capa._from.row, capa._from.col = satir - 1, sutun - 1  # noqa: SLF001
-    capa._from.colOff, capa._from.rowOff = ofset  # noqa: SLF001
-    capa.ext.width, capa.ext.height = pixels_to_EMU(resim.width), pixels_to_EMU(resim.height)
-    resim.anchor = capa
-    ws.add_image(resim)
-
-
 def _liste_cumlesi(veri: RaporVerisi, liste: str) -> str:
     """Kredi / döviz listesinin durum cümlesi (Türkçe): "işlem yok" beyanı ya da "kontrol edilmedi" — işlem mutabakatı kapalıyken ya da
     liste bilgisi yokken de "kontrol edilmedi" (liste de beyan da yok)."""
@@ -255,23 +243,35 @@ def _liste_cumlesi(veri: RaporVerisi, liste: str) -> str:
     return _liste_durumu(bilgi, liste, ISLEM["tr"])[0]  # type: ignore[arg-type]
 
 
-def _gorunum_resimleri(wb, veri: RaporVerisi, vadeli_son: int) -> None:  # type: ignore[no-untyped-def]
+def _gorunum_resimleri(wb, veri: RaporVerisi, vadeli_son: int, talimatlar: Sequence[GomulecekTalimat]) -> None:  # type: ignore[no-untyped-def]
     """T-Base görünüm resimleri (ekran_resmi.py), Tuğçe'nin ekran görüntülerinin yerlerine: Screen A5 (+ Tuğçe'nin uzaklığı); Investment
-    satır varsa tablonun (kontrol formülü satırları dahil) VADELI_RESMI_BOSLUK altında F'de (satır yoksa resim yok, başlıklar kalır);
-    Loan / FX F6'da tek durum satırıyla. Yalnız T-Base verisi varken (sonuç yoksa hiç resim yok). ⚠️ Daily Transactions'a resim
-    konmaz: gomme.py OLE nesneleri oraya koyar."""
+    satır varsa tablonun (kontrol formülü satırları dahil) VADELI_RESMI_BOSLUK altında F'de (satır yoksa resim yok, başlıklar kalır) ve
+    altında satırlara bağlanan talimatların sayfa resmi (T-217); Loan / FX F6'da tek durum satırıyla. Yalnız T-Base verisi varken (sonuç
+    yoksa hiç resim yok). ⚠️ Daily Transactions'a resim konmaz: gomme.py OLE nesneleri oraya koyar."""
     if not veri.sonuclar:
         return
-    _resim_ekle(wb[EKRAN], tbase_tablosu_png(veri), EKRAN_RESMI_HUCRESI, EKRAN_RESMI_OFSETI)
+    resim_ekle(wb[EKRAN], tbase_tablosu_png(veri), EKRAN_RESMI_HUCRESI, EKRAN_RESMI_OFSETI)
     satirlar, dosya_adi = vadeli_listesi(veri)
     if satirlar:
-        _resim_ekle(wb[VADELI], vadeli_tablosu_png(satirlar, dosya_adi), f"F{vadeli_son + VADELI_RESMI_BOSLUK}")
+        png, satir = vadeli_tablosu_png(satirlar, dosya_adi), vadeli_son + VADELI_RESMI_BOSLUK
+        resim_ekle(wb[VADELI], png, f"F{satir}")
+        talimat_resimlerini_ekle(wb[VADELI], [t for t in talimatlar if t.liste == "vadeli"], satir, _boy(png))
     for ad, (liste, baslik, sutunlar) in LISTE_RESIMLERI.items():
-        _resim_ekle(wb[ad], bos_liste_png(baslik, sutunlar, _liste_cumlesi(veri, liste)), LISTE_RESMI_HUCRESI)
+        png = bos_liste_png(baslik, sutunlar, _liste_cumlesi(veri, liste))
+        resim_ekle(wb[ad], png, LISTE_RESMI_HUCRESI)
+        bagli = [t for t in talimatlar if t.liste == liste]  # T-217: döviz işlemine bağlanan talimat FX'te (kredi talimatı henüz yok)
+        talimat_resimlerini_ekle(wb[ad], bagli, coordinate_to_tuple(LISTE_RESMI_HUCRESI)[0], _boy(png))
 
 
-def standart_olustur(veri: RaporVerisi, belgeler: Sequence[GomulecekBelge] = (), *, arsiv_baglantisi: str = "") -> bytes:
-    """Günün standart Excel'i: şablon + sonuçlar (+ gömülü belgeler). Aynı çalıştırma → aynı baytlar."""
+def _boy(png: bytes) -> int:
+    """Resmin pikselle boyu (altına dizilen talimat resimlerinin yeri için)."""
+    return Image.open(io.BytesIO(png)).height
+
+
+def standart_olustur(veri: RaporVerisi, belgeler: Sequence[GomulecekBelge] = (), *, arsiv_baglantisi: str = "",
+                     talimatlar: Sequence[GomulecekTalimat] = ()) -> bytes:
+    """Günün standart Excel'i: şablon + sonuçlar (+ gömülü belgeler, + vadelilere bağlanan talimatların sayfa resmi — T-217). Aynı
+    çalıştırma → aynı baytlar."""
     wb = load_workbook(SABLON)
     assert [ws.title for ws in wb.worksheets] == list(SAYFALAR), "şablonun sayfaları"
     son = _gunluk_sayfasi(wb[GUNLUK], veri)
@@ -280,7 +280,7 @@ def standart_olustur(veri: RaporVerisi, belgeler: Sequence[GomulecekBelge] = (),
     simgeler = simge_yerleri(wb[GUNLUK], belgeler, son)  # sütun genişlikleri şablondan, kaydetmeden önce
     for ad in (VADELI, KREDI, DOVIZ):
         _kopru(wb[ad], arsiv_baglantisi)
-    _gorunum_resimleri(wb, veri, vadeli_son)  # gömmeden ÖNCE: resimler openpyxl'in kaydıyla pakete girer, OLE nesneleri sonra eklenir
+    _gorunum_resimleri(wb, veri, vadeli_son, talimatlar)  # gömmeden ÖNCE: resimler openpyxl'in kaydıyla pakete girer, OLE nesneleri sonra
     wb.active = wb.worksheets.index(wb[GUNLUK])
     p = wb.properties
     p.creator = p.lastModifiedBy = "Parity"

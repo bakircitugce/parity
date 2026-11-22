@@ -9,7 +9,9 @@ Kanıt paketi (ZIP) — denetçiye "bu sonuç hangi dosyalardan, hangi ayarlarla
   sonuclar.csv          sonuç tablosu (UTF-8, noktalı virgül, tutarlar 1234.56)
   denetim_kaydi.csv     o güne ait denetim kaydı (kim, ne zaman, ne yaptı)
   kaynak/<no>_<ad>      T-Base raporu, vadeli listesi ve yalnız raporun hesaplarına ait ekstreler, yüklendiği gibi (T-184,
-                        rapor/veri.kaynak_dosyalar); günün öteki dosyaları raporun Dosyalar sayfasında ve icindekiler.json'da kalır.
+                        rapor/veri.kaynak_dosyalar); T-217'den beri çalıştırmanın T-Base satırlarına bağladığı hazine talimatları da
+                        (e-imza zarfıyla; OKUBENI o zaman bunu da söyler — TALIMAT_SATIRI); günün öteki dosyaları raporun Dosyalar
+                        sayfasında ve icindekiler.json'da kalır.
                         <no> banka → IBAN → dosya numarası sırasının sıra numarasıdır (T-189, rapor/belge_sirasi.py; eskiden dosya
                         numarasıydı), iki haneye (dosya 100'ü aşarsa üç) sıfırla doldurulur ki klasör listesi de bu sırada görünsün.
                         <ad> ekstrenin GÖRÜNEN adıdır (T-188, rapor/ekstre_adi.py: "GGAAYYYY BANKA SON4 PB" + uzantı; ekstresiz ya da
@@ -52,13 +54,18 @@ Bu paket bir günün banka mutabakatının kanıtıdır.
   Ekstrenin adı "GGAAYYYY BANKA SON4 PB" (tarih, banka, IBAN'ın son 4 hanesi, para birimi; çok
   hesaplı belgede "N HESAP"); hangi numaranın hangi yüklenen dosya olduğu, yüklendiği adıyla,
   icindekiler.json "kaynaklar" listesinde.
-- icindekiler.json: her parçanın SHA-256 özeti. Bir dosyanın değişmediğini denetlemek için:
+{talimat}- icindekiler.json: her parçanın SHA-256 özeti. Bir dosyanın değişmediğini denetlemek için:
     Windows:  certutil -hashfile <dosya> SHA256
     Linux:    sha256sum <dosya>
   Çıkan değer icindekiler.json'daki değerle aynı olmalı.
 """
 
 
+# T-217: kaynak/'ta hazine talimatı varsa OKUBENI bunu da söyler; yoksa metin bugünküyle bayt bayt aynı (eski paketler değişmesin)
+TALIMAT_SATIRI = """- kaynak/'ta ayrıca bu çalıştırmanın T-Base satırlarına bağladığı hazine talimatları var, yüklendiği gibi
+  (e-imza zarfıyla). Satıra bağlanmayan ya da okunamayan talimat raporun Dosyalar sayfasında durur,
+  pakete konmaz.
+"""
 _SAYFALAR = "Özet, Sonuçlar, Dosyalar, Daily Transactions"
 # İçindekilere girmeyen ad alanları: profilin bugünkü adı (değişebilir) ve T-89'un kayıttaki adı (eski paketler aynı kalsın; bkz. dosya başı)
 _AD_ALANLARI = frozenset({"adSoyad", "onaylayanAdSoyad", "kaydedenAdSoyad"})
@@ -81,11 +88,11 @@ def kaynak_parcasi(kaynak: KaynakDosya, hane: int) -> str:
     return f"kaynak/{kaynak.no:0{hane}d}_{_guvenli_ad(kaynak.gorunen_ad)}"
 
 
-def okubeni(veri: RaporVerisi) -> str:
+def okubeni(veri: RaporVerisi, talimat: bool = False) -> str:
     """Paketin anlatımı; rapordaki sayfaları olduğu gibi sayar. İşlem mutabakatı (T-42) açıkken raporda Investment / Loan / FX
-    sayfaları da var; kapalıyken metin bugünküyle aynı (paket bayt bayt aynı kalsın)."""
+    sayfaları da var; kapalıyken metin bugünküyle aynı (paket bayt bayt aynı kalsın). `talimat` (T-217): kaynak/'ta hazine talimatı var."""
     sayfalar = ", ".join((_SAYFALAR, *ISLEM_SAYFALARI)) if veri.islemler is not None else _SAYFALAR
-    return OKUBENI.format(sayfalar=sayfalar)
+    return OKUBENI.format(sayfalar=sayfalar, talimat=TALIMAT_SATIRI if talimat else "")
 
 
 def _csv(satirlar: list[list[object]]) -> bytes:
@@ -119,8 +126,9 @@ def paket_olustur(veri: RaporVerisi, kaynaklar: list[KaynakDosya], denetim: list
     """Kanıt paketinin baytları. `kaynaklar` veri.kaynak_dosyalar'ın sırasıyla (T-189). `logo`: raporun kurum logosu (T-41); `marka`:
     raporun renkleri (T-57). İkisi de indirilen Türkçe raporla aynı verilir: paketteki rapor.xlsx indirilen raporla bayt bayt aynıdır."""
     hane = max(2, len(str(len(kaynaklar))))
+    talimatlar = {int(d["id"]) for d in veri.dosyalar if d.get("tur") == "talimat"}  # type: ignore[call-overload]
     parcalar: dict[str, bytes] = {
-        "OKUBENI.txt": okubeni(veri).encode("utf-8"),
+        "OKUBENI.txt": okubeni(veri, any(k.dosya_id in talimatlar for k in kaynaklar)).encode("utf-8"),
         "rapor.xlsx": excel_olustur(veri, "tr", logo, marka),
         "sonuclar.csv": _sonuclar_csv(veri),
         "denetim_kaydi.csv": _denetim_csv(denetim),

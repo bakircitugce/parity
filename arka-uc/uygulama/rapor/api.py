@@ -15,7 +15,8 @@ pano raporu; marka dosyası değişirse rapor baytları da değişir (aynı mark
 Standart Excel (T-116): Tuğçe'nin günlük dosyasının düzeni — Daily Transactions, Investment, Loan ve FX sayfaları, T-Base sütunları
 ve kontrol formülleri; karşılaştırmada kullanılan ekstreler ve banka e-postaları tablonun altında simge olarak gömülü (veri.gomulecek_dosyalar, T-176); dil
 parametresi yok (düzen T-Base'in diliyle). Dosya adı onun alışkanlığıyla "25092026 PMPS Daily Bank Reconcilation.xlsx" ("Reconcilation"
-yazımı bilerek: kendi dosyasındaki gibi). Investment / Loan / FX'teki "Attachment File" köprüsü ayar STANDART_ARSIV_BAGLANTISI'ndan
+yazımı bilerek: kendi dosyasındaki gibi). T-217: satıra bağlanan hazine talimatlarının sayfa resmi Investment (vadeli) ve FX (döviz)
+sayfalarında, asılları kanıt paketinin kaynak/'ında (rapor/talimat_belgesi.py). Investment / Loan / FX'teki "Attachment File" köprüsü ayar STANDART_ARSIV_BAGLANTISI'ndan
 (kurumun ağ arşiv klasörü; boşsa köprü yok). Denetim kaydında iki Excel de "rapor_indirildi" eylemidir; ayrıntıdaki `bicim` ayırır:
 "genis" (mutabakat raporu) / "standart".
 Ayrıntılı Excel yetkisi (T-116 2. adım; müdür: "çok şeffaf, denetçi uğraştırır"): ayar genis_excel_yalniz_yonetici (göç 0025,
@@ -61,6 +62,7 @@ from .paket import paket_olustur
 from .pano_excel import pano_excel_olustur
 from .standart import standart_olustur
 from .stil import Marka, marka_coz
+from .talimat_belgesi import gomulecek_talimatlar
 from .veri import denetim_satirlari, donem_onaylari, donem_tek_kademe_mi, gomulecek_dosyalar, kaynak_dosyalar, topla
 
 yonlendirici = APIRouter()
@@ -149,8 +151,11 @@ def standart(istek: Request, calisma: int | None = None, gun: Gun = Depends(gunu
     `calisma` (T-106): o kapanmış çalıştırmanın standart Excel'i, o çalıştırmanın belgeleri gömülü."""
     kapanis = _kapanis(bag, gun, calisma)
     veri = _veri(istek, bag, gun, kapanis=kapanis)
-    icerik = standart_olustur(veri, gomulecek_dosyalar(bag, int(veri.calisma["id"])),
-                              arsiv_baglantisi=istek.app.state.ayarlar.standart_arsiv_baglantisi)
+    calisma_id = int(veri.calisma["id"])
+    # T-217: satıra bağlanan talimatların sayfa resmi (vadeli → Investment, döviz → FX); işlem sayfaları yoksa resim de yok
+    talimatlar = [*gomulecek_talimatlar(bag, calisma_id), *gomulecek_talimatlar(bag, calisma_id, "doviz")] if veri.islemler is not None else []
+    icerik = standart_olustur(veri, gomulecek_dosyalar(bag, calisma_id), arsiv_baglantisi=istek.app.state.ayarlar.standart_arsiv_baglantisi,
+                              talimatlar=talimatlar)
     denetim.yaz(bag, "rapor_indirildi", kullanici_id=kullanici.id, kullanici_adi=kullanici.kullanici_adi, nesne=f"calisma:{veri.calisma['id']}",
                 ayrinti={**gun.denetim(), "bicim": "standart", "ozet": hashlib.sha256(icerik).hexdigest(), **_istenen(kapanis)},
                 adres=istemci_adresi(istek))

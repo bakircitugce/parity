@@ -1,6 +1,6 @@
 # Parity — başlatma
 
-Sürüm: bkz. `surum.txt` (bu sürüm: `0.1.0-20261122.*` — talimat düzeltmeleri; 20 Kasım sürümünün yeni tasarımı ve her şeyi içinde).
+Sürüm: bkz. `surum.txt` (bu sürüm: `0.1.0-20261122.1411` — talimatlar standart Excel'de ve kanıt paketinde; önceki sürümlerin her şeyi içinde).
 
 ## İlk kez (bir kere)
 1. PyCharm → alttaki **Terminal** → şu iki satır (her birinden sonra Enter):
@@ -25,14 +25,21 @@ Sürüm: bkz. `surum.txt` (bu sürüm: `0.1.0-20261122.*` — talimat düzeltmel
 Program klasörünü elle değiştirmek `git pull`'u bozar. O zaman: Parity'yi kapatın → Terminal: `cd C:\Parity` → `ren uygulama uygulama_eski_20261120`
 (eski klasör silinmez, kenarda durur) → yukarıdaki `git clone` satırı → `C:\Parity\uygulama\Parity.cmd`. Verileriniz (`C:\Parity\veri`) yerinde kalır, şifreniz değişmez.
 
-## Bu sürümde yeni (22 Kasım 2026)
+## Bu sürümde yeni (22 Kasım 2026, öğleden sonra)
+- **Standart Excel'de talimatlar:** o günün satırlarına bağlanan talimatların sayfası resim olarak girer — vadeliler **Investment**
+  sayfasında, döviz alımları **FX** sayfasında; T-Base listesinin altında, üçer üçer; her resmin üstünde dosyanın adı ve listedeki
+  satırı yazar. Talimatı elle yapıştırmaya gerek kalmaz.
+- **Kanıt paketinde talimatlar:** aynı talimatların imzalı asılları paketin `kaynak` klasörüne girer.
+- Başka günün, başka şirketin ya da okunamayan talimat Excel'e ve pakete girmez (ekranda uyarı olarak durur).
+
+## Önceki sürümde yeni (22 Kasım 2026, gece)
 - **Talimatları klasörden al** artık yalnız o günün vadesine ait vadeli talimatları güne alır. Ertesi günün vadelisinin talimatı (gecelik
   vadeli her gün yeniden konduğu için klasörde yan yana durur) alınmaz; listede "başka günün talimatı (vadesi …)" diye görünür ve kendi
   gününde eşleşir. Böylece her gün çıkan gereksiz "T-Base'de karşılığı yok" uyarısı gelmez. Vadesi bugün olup T-Base'de karşılığı olmayan
   talimat için uyarı yine çıkar. **Mutabakata başla** bu talimatları ayrı ve sakin bir satırda sayar.
 - "Paylaşılan talimat" uyarısı (bir talimat iki satıra birden uyduğunda) artık bir kez görünür; önce üç kez görünüyordu.
 
-## Önceki sürümde yeni (20 Kasım 2026)
+## Daha önce yeni (20 Kasım 2026)
 - **Yeni tasarım** (açık): Bugün'de günün cümlesi ve halkası, dört gösterge, "Karşılaştırmayı izle" — karşılaştırma adım adım bir sahnede oynar
   (dosyalar, ekstreler, üç bakiye, sonuç); "Mutabakata başla" lacivert kartın içinde, iş sürerken tam ekran canlı sahne. Pano'nun üstünde dönemin
   tek cümlesi ve dört kutu (sekmeler aşağıda), Aylık'ta ay sonu kartı ve banka × gün ısı haritası, Hesaplar'da süzgeçler (yükleme sağdaki
