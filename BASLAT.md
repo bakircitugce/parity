@@ -1,6 +1,6 @@
 # Parity — başlatma
 
-Sürüm: bkz. `surum.txt` (bu sürüm: `0.1.0-20261122.1411` — talimatlar standart Excel'de ve kanıt paketinde; önceki sürümlerin her şeyi içinde).
+Sürüm: bkz. `surum.txt` (bu sürüm: `0.1.0-20261206.2150` — yeni bölüm: İade faturası; önceki sürümlerin her şeyi içinde).
 
 ## İlk kez (bir kere)
 1. PyCharm → alttaki **Terminal** → şu iki satır (her birinden sonra Enter):
@@ -25,14 +25,26 @@ Sürüm: bkz. `surum.txt` (bu sürüm: `0.1.0-20261122.1411` — talimatlar stan
 Program klasörünü elle değiştirmek `git pull`'u bozar. O zaman: Parity'yi kapatın → Terminal: `cd C:\Parity` → `ren uygulama uygulama_eski_20261120`
 (eski klasör silinmez, kenarda durur) → yukarıdaki `git clone` satırı → `C:\Parity\uygulama\Parity.cmd`. Verileriniz (`C:\Parity\veri`) yerinde kalır, şifreniz değişmez.
 
-## Bu sürümde yeni (22 Kasım 2026, öğleden sonra)
+## Bu sürümde yeni (6 Aralık 2026)
+- **İade faturası** (yan menüde yeni bölüm): SAP'in açık kalem listesini (Excel) ve listedeki faturaların **XML** dosyalarını bırakın.
+  Parity her faturayı SAP kaydıyla eşler, SAP tutarını faturanın KDV hariç tutarıyla kuruşu kuruşuna karşılaştırır ve tutan her fatura
+  için portala yazılacak değerleri sırasıyla gösterir (alıcı, kur, tarihler, satırlar; KDV'siz satırda 351). **Ayrıntı**'ya basınca
+  sağda açılır; değerin yanındaki küçük düğme onu kopyalar.
+- Parity portala ve SAP'e hiçbir şey yazmaz; faturayı portalda yine siz kesersiniz. PDF okunmaz: faturanın XML'ini portaldan indirin.
+- SAP'te kapanmış (denkleştirilmiş) kaleme "iade kesilmez" der. Tutmayan, faturası eksik ya da kurala uymayan fatura (tevkifatlı, başka
+  vergili, kuru belirsiz …) nedeniyle birlikte ayrı gösterilir; onlara elle bakılır.
+- **İlk kullanımda** bir faturanın değerlerini asıl faturayla tek tek karşılaştırın: bölüm gerçek bir fatura XML'iyle ilk kez sizde
+  denenecek. Okunamayan ya da yanlış görünen bir şey olursa dosyayı silmeden haber verin.
+- Bu sürüm veritabanına bir adım ekler; açılışta kendiliğinden uygulanır, verileriniz yerinde kalır.
+
+## Önceki sürümde yeni (22 Kasım 2026, öğleden sonra)
 - **Standart Excel'de talimatlar:** o günün satırlarına bağlanan talimatların sayfası resim olarak girer — vadeliler **Investment**
   sayfasında, döviz alımları **FX** sayfasında; T-Base listesinin altında, üçer üçer; her resmin üstünde dosyanın adı ve listedeki
   satırı yazar. Talimatı elle yapıştırmaya gerek kalmaz.
 - **Kanıt paketinde talimatlar:** aynı talimatların imzalı asılları paketin `kaynak` klasörüne girer.
 - Başka günün, başka şirketin ya da okunamayan talimat Excel'e ve pakete girmez (ekranda uyarı olarak durur).
 
-## Önceki sürümde yeni (22 Kasım 2026, gece)
+## Daha önce yeni (22 Kasım 2026, gece)
 - **Talimatları klasörden al** artık yalnız o günün vadesine ait vadeli talimatları güne alır. Ertesi günün vadelisinin talimatı (gecelik
   vadeli her gün yeniden konduğu için klasörde yan yana durur) alınmaz; listede "başka günün talimatı (vadesi …)" diye görünür ve kendi
   gününde eşleşir. Böylece her gün çıkan gereksiz "T-Base'de karşılığı yok" uyarısı gelmez. Vadesi bugün olup T-Base'de karşılığı olmayan

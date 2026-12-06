@@ -158,4 +158,6 @@ def oturum_govdesi(kullanici: Kullanici, ayar: Ayarlar) -> dict[str, object]:
         govde["talimatKlasoru"] = True
     if ayar.yeni_tasarim:  # T-207: yalnız görünüş; sunucunun davranışı aynı
         govde["yeniTasarim"] = True
+    if ayar.iade_modulu:  # T-219: yan menüde "İade faturası" sekmesi yalnız bu varsa çizilir; kapalıyken alan HİÇ yok
+        govde["iadeModulu"] = True
     return govde

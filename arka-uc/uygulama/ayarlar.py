@@ -95,6 +95,13 @@ class Ayarlar:
     # gün) uyan dosyalar açılır, şirketin unvanı geçenler güne eklenir (mutabakat/talimat_toplama.py). TALIMAT_KONTROLU açık olmalı. Boş =
     # KAPALI (AGENTS kural 8): kapalıyken uç 404, oturum gövdesinde alan yok, ekranda kart yok.
     talimat_klasoru: str = ""
+    # T-219 iade faturası modülü (Tuğçe 01.12.2026; Mehmet 06.12.2026: "Parity'ye ayrı bir modül olarak girsin, yandaki sekmelerde"):
+    # SAP'in açık kalem dökümü ile asıl faturaların e-fatura XML'i yüklenir; Parity tutarı karşılaştırır ve portala yazılacak değerleri
+    # hazırlar (iade/ paketi). İlk adım portala DOKUNMAZ. Yeni özellik KAPALI başlar (AGENTS kural 8): kapalıyken uçlar 404, oturum
+    # gövdesinde alan yok, yan menüde sekme yok. Tasarım kodu ve seri kuruma özeldir (koda yazılmaz); boşsa hazırlanan listede yer almaz.
+    iade_modulu: bool = False
+    iade_tasarim_kodu: str = ""
+    iade_seri: str = ""
     # T-135 sabah tek tuş: "Mutabakata başla" — günün banka e-postaları posta kaynağından (Outlook ya da klasör) çekilir, gün klasörüne
     # (ggaayyyy/EKSTRELER) kaydedilir, güne yüklenir ve karşılaştırılır (sabah/ paketi). Yeni özellik KAPALI başlar (AGENTS kural 8):
     # kapalıyken uç yok (404), oturum gövdesi bugünküyle birebir aynı, ekranda düğme yok. Kesin bilinmeyen her şey ayardır; Tuğçe'nin
@@ -224,5 +231,8 @@ def ayarlari_oku(ortam: Mapping[str, str] | None = None) -> Ayarlar:
         yeni_tasarim=_evet_hayir(kaynak, "YENI_TASARIM", False),
         el_isi_dakika=_el_isi_dakika(kaynak),
         talimat_klasoru=_talimat_klasoru(kaynak),
+        iade_modulu=_evet_hayir(kaynak, "IADE_MODULU", False),
+        iade_tasarim_kodu=kaynak.get("IADE_TASARIM_KODU", "").strip()[:60],
+        iade_seri=kaynak.get("IADE_SERI", "").strip()[:20],
         **_sabah_ayarlari(kaynak),  # type: ignore[arg-type]
     )

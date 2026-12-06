@@ -372,6 +372,7 @@ OZELLIK_ORTAMI = (("islem_mutabakati", "ISLEM_MUTABAKATI"),  # T-42 vadeli / kre
                   ("yonetici_ozeti", "YONETICI_OZETI"),  # T-194 yöneticiye özet e-postası taslağı (.eml)
                   ("gun_sonu_hatirlatmasi", "GUN_SONU_HATIRLATMASI"),  # T-200 kesim saatinden sonra kapanmamış önceki iş günü için şerit
                   ("yeni_tasarim", "YENI_TASARIM"),  # T-207 yeni tasarım: taşınmış parçalar yeni görünüşle (yalnız ekran)
+                  ("iade_modulu", "IADE_MODULU"),  # T-219 iade faturası modülü (yan menüde sekme; portala yazmaz)
                   ("eksik_ekstre_taslagi", "EKSIK_EKSTRE_TASLAGI"),  # T-134 eksik ekstre e-posta taslağı
                   ("fotograf_zorunlu", "FOTOGRAF_ZORUNLU"),  # T-154 ilk girişte fotoğraf (yönetici hariç)
                   ("klasor_secici", "KLASOR_SECICI"))  # T-162 gün klasörünün yeri için "Klasör seç…" (Windows penceresi)
@@ -388,6 +389,13 @@ def el_isi_ortami(paket: dict) -> dict[str, str]:
     açılışta açık hata)."""
     deger = paket.get("el_isi_dakika")
     return {} if deger in (None, "") else {"EL_ISI_DAKIKA": str(deger)}
+
+
+def iade_ortami(paket: dict) -> dict[str, str]:
+    """T-219: iade faturası modülünün kuruma özel iki değeri (portaldaki tasarım kodu, iade serisinin başı) tohumda verildiyse sunucuya
+    geçer; verilmeyen yazılmaz — uygulama o değeri hazırlanan listeye koymaz (kuruma özel değer koda gömülmez, uydurulmaz)."""
+    return {ad: str(paket[anahtar]) for anahtar, ad in (("iade_tasarim_kodu", "IADE_TASARIM_KODU"), ("iade_seri", "IADE_SERI"))
+            if paket.get(anahtar) not in (None, "")}
 
 
 def sabah_ortami(paket: dict, veri: Path) -> dict[str, str]:
@@ -423,6 +431,7 @@ class Sunucu:
         if paket.get("talimat_klasoru"):  # T-201 hazine talimatlarının klasörü (ağ yolu olabilir); yoksa "Talimatları klasörden al" yok
             ek["TALIMAT_KLASORU"] = str(paket["talimat_klasoru"])
         ek.update(el_isi_ortami(paket))  # T-207 parça 12: el işinin günlük süresi (yalnız tohumda verildiyse)
+        ek.update(iade_ortami(paket))  # T-219 iade modülünün kuruma özel değerleri (yalnız tohumda verildiyse)
         ek.update(sabah_ortami(paket, VERI))  # T-135 sabah tek tuş: uygulamada varsayılan kapalı; tohumda açıksa ayarlarıyla
         if ilk_sifre:  # yalnız ilk açılışta: hiç kullanıcı yokken uygulama ilk yöneticiyi bu şifreyle açar
             ek.update({"ILK_YONETICI_KULLANICI": YONETICI, "ILK_YONETICI_SIFRE": ilk_sifre})
