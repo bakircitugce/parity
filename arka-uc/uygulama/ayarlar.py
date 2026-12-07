@@ -102,6 +102,16 @@ class Ayarlar:
     iade_modulu: bool = False
     iade_tasarim_kodu: str = ""
     iade_seri: str = ""
+    # T-220 iade modülünün ikinci adımı (Mehmet 06.12.2026: "Parity kendisi otomatik kesmesi gerekiyor"): hazır kalemin değerlerini
+    # e-fatura portalındaki forma Parity yazar (iade/portal/ paketi) — bu bilgisayarda kurulu tarayıcıyı ayrı bir profille açar, portala
+    # girişi İNSAN yapar, Parity formu doldurur ve her yazdığını geri okuyup doğrular; "Kaydet"e İNSAN basar. Yalnız masaüstü kurulumunda
+    # çalışır (tarayıcı sunucunun olduğu bilgisayarda açılır). KAPALI başlar (AGENTS kural 8); IADE_MODULU da açık olmalı. Kapalıyken uçlar
+    # 404, oturum gövdesinde alan yok, ekranda düğme yok. Portalın adresi kuruma özeldir (koda yazılmaz); boşsa ekran "ayar eksik" der.
+    # Tarayıcının yolu ve profil klasörü verilmezse: kurulu Edge (yoksa Chrome) ve kişinin kendi alanı (%LOCALAPPDATA%\Parity).
+    iade_portal: bool = False
+    iade_portal_adresi: str = ""
+    iade_portal_tarayici: str = ""
+    iade_portal_profili: str = ""
     # T-135 sabah tek tuş: "Mutabakata başla" — günün banka e-postaları posta kaynağından (Outlook ya da klasör) çekilir, gün klasörüne
     # (ggaayyyy/EKSTRELER) kaydedilir, güne yüklenir ve karşılaştırılır (sabah/ paketi). Yeni özellik KAPALI başlar (AGENTS kural 8):
     # kapalıyken uç yok (404), oturum gövdesi bugünküyle birebir aynı, ekranda düğme yok. Kesin bilinmeyen her şey ayardır; Tuğçe'nin
@@ -234,5 +244,9 @@ def ayarlari_oku(ortam: Mapping[str, str] | None = None) -> Ayarlar:
         iade_modulu=_evet_hayir(kaynak, "IADE_MODULU", False),
         iade_tasarim_kodu=kaynak.get("IADE_TASARIM_KODU", "").strip()[:60],
         iade_seri=kaynak.get("IADE_SERI", "").strip()[:20],
+        iade_portal=_evet_hayir(kaynak, "IADE_PORTAL", False),
+        iade_portal_adresi=kaynak.get("IADE_PORTAL_ADRESI", "").strip()[:300],
+        iade_portal_tarayici=kaynak.get("IADE_PORTAL_TARAYICI", "").strip()[:400],
+        iade_portal_profili=kaynak.get("IADE_PORTAL_PROFILI", "").strip()[:400],
         **_sabah_ayarlari(kaynak),  # type: ignore[arg-type]
     )

@@ -160,4 +160,6 @@ def oturum_govdesi(kullanici: Kullanici, ayar: Ayarlar) -> dict[str, object]:
         govde["yeniTasarim"] = True
     if ayar.iade_modulu:  # T-219: yan menüde "İade faturası" sekmesi yalnız bu varsa çizilir; kapalıyken alan HİÇ yok
         govde["iadeModulu"] = True
+        if ayar.iade_portal:  # T-220: "Portalda doldur" yalnız bu varsa çizilir (modül de açık olmalı); kapalıyken alan HİÇ yok
+            govde["iadePortal"] = True
     return govde

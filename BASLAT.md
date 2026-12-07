@@ -1,6 +1,6 @@
 # Parity — başlatma
 
-Sürüm: bkz. `surum.txt` (bu sürüm: `0.1.0-20261206.2150` — yeni bölüm: İade faturası; önceki sürümlerin her şeyi içinde).
+Sürüm: bkz. `surum.txt` (bu sürüm: `0.1.0-20261207.0207` — İade faturasında yeni: portaldaki formu Parity doldurur; önceki sürümlerin her şeyi içinde).
 
 ## İlk kez (bir kere)
 1. PyCharm → alttaki **Terminal** → şu iki satır (her birinden sonra Enter):
@@ -25,19 +25,33 @@ Sürüm: bkz. `surum.txt` (bu sürüm: `0.1.0-20261206.2150` — yeni bölüm: �
 Program klasörünü elle değiştirmek `git pull`'u bozar. O zaman: Parity'yi kapatın → Terminal: `cd C:\Parity` → `ren uygulama uygulama_eski_20261120`
 (eski klasör silinmez, kenarda durur) → yukarıdaki `git clone` satırı → `C:\Parity\uygulama\Parity.cmd`. Verileriniz (`C:\Parity\veri`) yerinde kalır, şifreniz değişmez.
 
-## Bu sürümde yeni (6 Aralık 2026)
+## Bu sürümde yeni (7 Aralık 2026)
+- **Portaldaki formu Parity doldurur.** İade faturası → durumu **Hazır** olan bir faturada **Ayrıntı** → sağda **Portalda doldur** bölümü:
+  1. **Portalı aç** — portal ayrı bir tarayıcı penceresinde açılır. Girişi siz yaparsınız (şifre ve doğrulama resmi); Parity şifrenizi görmez.
+  2. **Bu faturayı portalda doldur** — Parity "Fatura Oluştur"a basar (şirket sorarsa siz seçip Tamam deyin), sonra formu baştan sona yazar:
+     alıcı, tarihler, kur, iade edilen fatura, satırlar; KDV'siz satırda 351'i kendisi seçer.
+  3. Parity her alanı yazdıktan sonra geri okur ve sonucu gösterir. **Bakılacak alanlar** çıkarsa onları portalda siz düzeltin.
+  4. Portalda formu asıl faturayla karşılaştırın ve **Kaydet**'e **siz** basın ("Kaydet ve Gönder"e değil). Parity kaydetmez.
+  5. Parity'de **Portalda kaydettim** deyin: o fatura bir daha doldurulmaz, listede işaretlenir.
+- **İlk kullanım bir denemedir:** portalı Parity'yi yazan görmedi. Bir alan doldurulamazsa Parity hangisi olduğunu söyler; o zaman
+  **Tanılama dosyasını indir**'e basıp inen dosyayı iletin (içinde portal sayfasının yapısı vardır, yazdığınız değerler yoktur). İlk birkaç
+  faturada Kaydet'e basmadan önce her alanı tek tek kontrol edin.
+- Parity'nin açtığı tarayıcı penceresi ayrıdır; kendi Edge pencerelerinize ve kayıtlı şifrelerinize dokunmaz. İş bitince pencereyi kapatabilirsiniz.
+- Bu sürüm veritabanına bir adım ekler; açılışta kendiliğinden uygulanır, verileriniz yerinde kalır.
+
+## Önceki sürümde yeni (6 Aralık 2026)
 - **İade faturası** (yan menüde yeni bölüm): SAP'in açık kalem listesini (Excel) ve listedeki faturaların **XML** dosyalarını bırakın.
   Parity her faturayı SAP kaydıyla eşler, SAP tutarını faturanın KDV hariç tutarıyla kuruşu kuruşuna karşılaştırır ve tutan her fatura
   için portala yazılacak değerleri sırasıyla gösterir (alıcı, kur, tarihler, satırlar; KDV'siz satırda 351). **Ayrıntı**'ya basınca
   sağda açılır; değerin yanındaki küçük düğme onu kopyalar.
-- Parity portala ve SAP'e hiçbir şey yazmaz; faturayı portalda yine siz kesersiniz. PDF okunmaz: faturanın XML'ini portaldan indirin.
+- (6 Aralık sürümünde Parity portala yazmıyordu; 7 Aralık sürümüyle portaldaki formu doldurur — yukarıda.) PDF okunmaz: faturanın XML'ini portaldan indirin.
 - SAP'te kapanmış (denkleştirilmiş) kaleme "iade kesilmez" der. Tutmayan, faturası eksik ya da kurala uymayan fatura (tevkifatlı, başka
   vergili, kuru belirsiz …) nedeniyle birlikte ayrı gösterilir; onlara elle bakılır.
 - **İlk kullanımda** bir faturanın değerlerini asıl faturayla tek tek karşılaştırın: bölüm gerçek bir fatura XML'iyle ilk kez sizde
   denenecek. Okunamayan ya da yanlış görünen bir şey olursa dosyayı silmeden haber verin.
 - Bu sürüm veritabanına bir adım ekler; açılışta kendiliğinden uygulanır, verileriniz yerinde kalır.
 
-## Önceki sürümde yeni (22 Kasım 2026, öğleden sonra)
+## Daha önce yeni (22 Kasım 2026, öğleden sonra)
 - **Standart Excel'de talimatlar:** o günün satırlarına bağlanan talimatların sayfası resim olarak girer — vadeliler **Investment**
   sayfasında, döviz alımları **FX** sayfasında; T-Base listesinin altında, üçer üçer; her resmin üstünde dosyanın adı ve listedeki
   satırı yazar. Talimatı elle yapıştırmaya gerek kalmaz.

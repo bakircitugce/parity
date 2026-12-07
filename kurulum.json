@@ -18,6 +18,8 @@
   "iade_modulu": true,
   "iade_tasarim_kodu": "PHILSA_MANUEL",
   "iade_seri": "BAF",
+  "iade_portal": true,
+  "iade_portal_adresi": "https://portal-isis.fitbulut.com/Login.aspx",
   "eksik_ekstre_taslagi": true,
   "fotograf_zorunlu": true,
   "klasor_secici": true,

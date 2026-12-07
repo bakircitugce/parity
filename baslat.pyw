@@ -372,7 +372,8 @@ OZELLIK_ORTAMI = (("islem_mutabakati", "ISLEM_MUTABAKATI"),  # T-42 vadeli / kre
                   ("yonetici_ozeti", "YONETICI_OZETI"),  # T-194 yöneticiye özet e-postası taslağı (.eml)
                   ("gun_sonu_hatirlatmasi", "GUN_SONU_HATIRLATMASI"),  # T-200 kesim saatinden sonra kapanmamış önceki iş günü için şerit
                   ("yeni_tasarim", "YENI_TASARIM"),  # T-207 yeni tasarım: taşınmış parçalar yeni görünüşle (yalnız ekran)
-                  ("iade_modulu", "IADE_MODULU"),  # T-219 iade faturası modülü (yan menüde sekme; portala yazmaz)
+                  ("iade_modulu", "IADE_MODULU"),  # T-219 iade faturası modülü (yan menüde sekme)
+                  ("iade_portal", "IADE_PORTAL"),  # T-220 hazır kalemi portaldaki forma Parity yazar (giriş ve "Kaydet" insanda)
                   ("eksik_ekstre_taslagi", "EKSIK_EKSTRE_TASLAGI"),  # T-134 eksik ekstre e-posta taslağı
                   ("fotograf_zorunlu", "FOTOGRAF_ZORUNLU"),  # T-154 ilk girişte fotoğraf (yönetici hariç)
                   ("klasor_secici", "KLASOR_SECICI"))  # T-162 gün klasörünün yeri için "Klasör seç…" (Windows penceresi)
@@ -393,8 +394,11 @@ def el_isi_ortami(paket: dict) -> dict[str, str]:
 
 def iade_ortami(paket: dict) -> dict[str, str]:
     """T-219: iade faturası modülünün kuruma özel iki değeri (portaldaki tasarım kodu, iade serisinin başı) tohumda verildiyse sunucuya
-    geçer; verilmeyen yazılmaz — uygulama o değeri hazırlanan listeye koymaz (kuruma özel değer koda gömülmez, uydurulmaz)."""
-    return {ad: str(paket[anahtar]) for anahtar, ad in (("iade_tasarim_kodu", "IADE_TASARIM_KODU"), ("iade_seri", "IADE_SERI"))
+    geçer; verilmeyen yazılmaz — uygulama o değeri hazırlanan listeye koymaz (kuruma özel değer koda gömülmez, uydurulmaz).
+    T-220: portalın adresi (ve istenirse tarayıcının yolu) da öyle; adres verilmediyse ekran "ayar eksik" der, Parity yine açılır."""
+    return {ad: str(paket[anahtar]) for anahtar, ad in (("iade_tasarim_kodu", "IADE_TASARIM_KODU"), ("iade_seri", "IADE_SERI"),
+                                                        ("iade_portal_adresi", "IADE_PORTAL_ADRESI"),
+                                                        ("iade_portal_tarayici", "IADE_PORTAL_TARAYICI"))
             if paket.get(anahtar) not in (None, "")}
 
 
