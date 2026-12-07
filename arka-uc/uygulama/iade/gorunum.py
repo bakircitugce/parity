@@ -13,7 +13,7 @@ from __future__ import annotations
 from .. import para
 from .fatura_denetimi import kdv_toplami
 from .fatura_xml import AsilFatura
-from .form import taraf_govdesi
+from .form import KurumSabitleri, taraf_govdesi
 from .karsilastirma import DURUMLAR, KalemSonucu, OkunanFatura, karsilastir
 from .okuma import belgeleri_oku
 from .saklama import Belge
@@ -60,10 +60,10 @@ def _dokum_ozeti(belge: Belge, dokum: SapDokumu | None, hata: str) -> dict[str, 
             "hesaplar": sorted({s.hesap for s in satirlar if s.hesap})}
 
 
-def govde(belgeler: list[tuple[Belge, bytes]], tasarim_kodu: str = "", seri: str = "") -> dict[str, object]:
+def govde(belgeler: list[tuple[Belge, bytes]], kurum: KurumSabitleri = KurumSabitleri()) -> dict[str, object]:
     """Şirketin geçerli belgelerinden iade çalışmasının bütün gövdesi."""
     dokum_belgesi, dokum, dokum_hatasi, faturalar = belgeleri_oku(belgeler)
-    sonuc = karsilastir(dokum, faturalar, tasarim_kodu, seri)
+    sonuc = karsilastir(dokum, faturalar, kurum)
     numaralar = {f.belge_id: f.fatura.no for f in faturalar if f.fatura is not None}
     sayilar = {durum: sum(1 for k in sonuc.kalemler if k.durum == durum) for durum in DURUMLAR}
     return {

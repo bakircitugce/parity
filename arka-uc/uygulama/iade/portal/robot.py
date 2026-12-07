@@ -9,18 +9,20 @@ Sınırlar (Mehmet 06.12.2026: "Parity kendisi otomatik kesmesi gerekiyor"; ilk 
 - Parity'nin sunucusu internete çıkmaz: konuştuğu tek şey bu bilgisayardaki tarayıcının yerel kapısıdır (cdp.py).
 
 Form açık değilse ana sayfadaki "Fatura Oluştur"a bir kez basılır ve form beklenir (şirket sorusu çıkarsa insan cevaplar).
-Sonuç "tamam" değilse sayfanın YAPISI tanılama için saklanır (harita.js; yazılmış değerler girmez); kişi dosyayı indirip iletir.
+Her doldurmadan sonra sayfanın YAPISI tanılama için saklanır (tani.py, harita.js; yazılmış değerler girmez); kişi dosyayı indirip
+iletir. Dosya istendiğinde tarayıcı açıksa (ve Parity o an doldurmuyorsa) sayfanın O ANKİ yapısı da eklenir (T-222).
 """
 
 from __future__ import annotations
 
 import threading
 import time
-from datetime import date, datetime
+from datetime import date
 from typing import Any
 from urllib.parse import urlsplit
 
 from . import doldurucu, tarif
+from . import tani as tanilama
 from .cdp import CdpHatasi
 from .sayfa import Cerceve, Sayfa
 from .tarayici import Tarayici, ayni_site, profil_klasoru, tarayici_bul
@@ -188,7 +190,7 @@ class Robot:
             dolu_var = dolu_var or bool(yeniler)
         ana = next((c for c in sayfa_cerceveleri(sayfa) if not c.ust), None)
         kod = "form_dolu" if dolu_var else "form_yok"
-        self._tani_yaz(kod, None, None, sayfa_cerceveleri(sayfa), ana=self._ana_harita(sayfa, ana))
+        self._tani = tanilama.doldurma(kod, None, None, sayfa_cerceveleri(sayfa), self._ana_harita(sayfa, ana))
         raise PortalHatasi(kod)
 
     # ── iş ──
@@ -201,12 +203,6 @@ class Robot:
         with self._durum_kilidi:
             if self._is is not None:
                 self._is["adimlar"].append(adim.disari())
-
-    def _tani_yaz(self, neden: str, adimlar: list[doldurucu.AdimSonucu] | None, form: dict[str, Any] | None,
-                  cerceveler: list[Cerceve] | None = None, ana: dict[str, Any] | None = None, ayrinti: dict[str, Any] | None = None) -> None:
-        self._tani = {"bicim": 1, "zaman": datetime.now().isoformat(timespec="seconds"), "neden": neden, "ayrinti": ayrinti or {},
-                      "adimlar": [a.tani() for a in adimlar or []], "form": form, "ana": ana,
-                      "cerceveler": [{"ad": c.ad, "ust": bool(c.ust), "yol": urlsplit(c.adres).path[:120]} for c in cerceveler or []]}
 
     def doldur(self, sirket_id: int, referans: str, form: dict[str, Any], bugun: date) -> doldurucu.Sonuc:
         """Açık portal sekmesindeki boş fatura formunu doldurur. Aynı anda tek iş: ikincisi `mesgul`."""
@@ -244,8 +240,9 @@ class Robot:
             self._asama("dolduruluyor")
             yurutucu = FormYurutucu(sayfa, cerceve)
             sonuc = doldurucu.doldur(yurutucu, form, bugun, self._adim)
-            if sonuc.sonuc != "tamam":
-                self._tani_yaz(sonuc.neden or sonuc.sonuc, sonuc.adimlar, self._harita(yurutucu), sayfa_cerceveleri(sayfa), ayrinti=sonuc.ayrinti)
+            # Sonuç "tamam" olsa da saklanır: formda tarifin hiç bilmediği bir alan olabilir (T-222: "Onay Hiyerarşileri" böyle çıktı)
+            self._tani = tanilama.doldurma(sonuc.neden or sonuc.sonuc, sonuc.adimlar, self._harita(yurutucu), sayfa_cerceveleri(sayfa),
+                                           ayrinti=sonuc.ayrinti)
             return sonuc
         finally:
             sayfa.kapat()
@@ -265,11 +262,32 @@ class Robot:
             is_ = dict(self._is, adimlar=list(self._is["adimlar"])) if self._is is not None else None
         if is_ is not None and is_.pop("sirket") != sirket_id:
             is_ = None
-        return {"eksik": eksik or None, "tarayici": "acik" if not eksik and self.tarayici_acik() else "kapali",
-                "mesgul": self._kilit.locked(), "is": is_, "taniVar": self._tani is not None}
+        acik = not eksik and self.tarayici_acik()
+        return {"eksik": eksik or None, "tarayici": "acik" if acik else "kapali",
+                "mesgul": self._kilit.locked(), "is": is_, "taniVar": self._tani is not None or acik}
+
+    def _simdiki_yapi(self) -> dict[str, Any] | None:
+        """Portal sekmesinin o anki yapısı; tarayıcı kapalıysa, sekme yoksa ya da Parity o an form dolduruyorsa (araya girilmez) None."""
+        if not self._kilit.acquire(blocking=False):
+            return None
+        try:
+            tarayici = self._tarayiciyi_al()
+            kapi = tarayici.kapi()
+            if kapi is None:
+                return None
+            sayfa = self._sayfayi_sec(self._portal_sayfalari(tarayici, kapi))
+            try:
+                return tanilama.simdi(sayfa)
+            finally:
+                sayfa.kapat()
+        except (PortalHatasi, CdpHatasi):
+            return None
+        finally:
+            self._kilit.release()
 
     def tani(self) -> dict[str, Any] | None:
-        return self._tani
+        """İndirilecek tanılama dosyası: son doldurma + sayfanın o anki yapısı (tani.py); ikisi de yoksa None."""
+        return tanilama.dosya(self._tani, self._simdiki_yapi())
 
 
 def sayfa_cerceveleri(sayfa: Sayfa) -> list[Cerceve]:

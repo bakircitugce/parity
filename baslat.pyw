@@ -395,8 +395,10 @@ def el_isi_ortami(paket: dict) -> dict[str, str]:
 def iade_ortami(paket: dict) -> dict[str, str]:
     """T-219: iade faturası modülünün kuruma özel iki değeri (portaldaki tasarım kodu, iade serisinin başı) tohumda verildiyse sunucuya
     geçer; verilmeyen yazılmaz — uygulama o değeri hazırlanan listeye koymaz (kuruma özel değer koda gömülmez, uydurulmaz).
-    T-220: portalın adresi (ve istenirse tarayıcının yolu) da öyle; adres verilmediyse ekran "ayar eksik" der, Parity yine açılır."""
+    T-220: portalın adresi (ve istenirse tarayıcının yolu) da öyle; adres verilmediyse ekran "ayar eksik" der, Parity yine açılır.
+    T-222: portaldaki zorunlu "Onay Hiyerarşileri" listesinde seçilecek değer de öyle; verilmezse o alanı insan seçer."""
     return {ad: str(paket[anahtar]) for anahtar, ad in (("iade_tasarim_kodu", "IADE_TASARIM_KODU"), ("iade_seri", "IADE_SERI"),
+                                                        ("iade_onay_hiyerarsisi", "IADE_ONAY_HIYERARSISI"),
                                                         ("iade_portal_adresi", "IADE_PORTAL_ADRESI"),
                                                         ("iade_portal_tarayici", "IADE_PORTAL_TARAYICI"))
             if paket.get(anahtar) not in (None, "")}

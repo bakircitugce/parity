@@ -102,6 +102,9 @@ class Ayarlar:
     iade_modulu: bool = False
     iade_tasarim_kodu: str = ""
     iade_seri: str = ""
+    # T-222 (Tuğçe 07.12.2026, ilk gerçek denemeden sonra): portal formundaki zorunlu "Onay Hiyerarşileri" listesinde her faturada
+    # seçilecek değer. Kuruma özeldir (koda yazılmaz); boşsa hazırlanan listede yer almaz ve portalda o alanı insan seçer.
+    iade_onay_hiyerarsisi: str = ""
     # T-220 iade modülünün ikinci adımı (Mehmet 06.12.2026: "Parity kendisi otomatik kesmesi gerekiyor"): hazır kalemin değerlerini
     # e-fatura portalındaki forma Parity yazar (iade/portal/ paketi) — bu bilgisayarda kurulu tarayıcıyı ayrı bir profille açar, portala
     # girişi İNSAN yapar, Parity formu doldurur ve her yazdığını geri okuyup doğrular; "Kaydet"e İNSAN basar. Yalnız masaüstü kurulumunda
@@ -244,6 +247,7 @@ def ayarlari_oku(ortam: Mapping[str, str] | None = None) -> Ayarlar:
         iade_modulu=_evet_hayir(kaynak, "IADE_MODULU", False),
         iade_tasarim_kodu=kaynak.get("IADE_TASARIM_KODU", "").strip()[:60],
         iade_seri=kaynak.get("IADE_SERI", "").strip()[:20],
+        iade_onay_hiyerarsisi=kaynak.get("IADE_ONAY_HIYERARSISI", "").strip()[:60],
         iade_portal=_evet_hayir(kaynak, "IADE_PORTAL", False),
         iade_portal_adresi=kaynak.get("IADE_PORTAL_ADRESI", "").strip()[:300],
         iade_portal_tarayici=kaynak.get("IADE_PORTAL_TARAYICI", "").strip()[:400],

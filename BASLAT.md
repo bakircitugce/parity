@@ -1,6 +1,6 @@
 # Parity — başlatma
 
-Sürüm: bkz. `surum.txt` (bu sürüm: `0.1.0-20261207.0207` — İade faturasında yeni: portaldaki formu Parity doldurur; önceki sürümlerin her şeyi içinde).
+Sürüm: bkz. `surum.txt` (bu sürüm: `0.1.0-20261207.1833` — portalı doldurmada ilk denemenin düzeltmeleri; önceki sürümlerin her şeyi içinde).
 
 ## İlk kez (bir kere)
 1. PyCharm → alttaki **Terminal** → şu iki satır (her birinden sonra Enter):
@@ -25,7 +25,21 @@ Sürüm: bkz. `surum.txt` (bu sürüm: `0.1.0-20261207.0207` — İade faturası
 Program klasörünü elle değiştirmek `git pull`'u bozar. O zaman: Parity'yi kapatın → Terminal: `cd C:\Parity` → `ren uygulama uygulama_eski_20261120`
 (eski klasör silinmez, kenarda durur) → yukarıdaki `git clone` satırı → `C:\Parity\uygulama\Parity.cmd`. Verileriniz (`C:\Parity\veri`) yerinde kalır, şifreniz değişmez.
 
-## Bu sürümde yeni (7 Aralık 2026)
+## Bu sürümde yeni (7 Aralık 2026, akşam) — ilk denemenizin düzeltmeleri
+- Portalda **Onay Hiyerarşileri** ve **Ft. Seri Kodu** artık kendiliğinden seçilir.
+- Satırda **Mal/Hizmet** adına da IADE FATURASI yazılır (ilk sürümde yalnız kod sütununa yazılıyordu).
+- **İadeye Konu Olan Fatura Bilgileri** tablosuna asıl faturanın tarihi ve numarası satır olarak eklenir. İlk sürümde eklenmiyordu ama
+  Parity "doğrulandı" diyordu — lütfen ilk faturada özellikle buna bakın.
+- Sonuçta **Bütün adımlar**'ı açınca her adımın yanında **portaldaki adı** yazar: Parity o değeri portalda hangi alana / sütuna yazdı.
+  Bir seçenek listede bulunamazsa listede hangi seçeneklerin olduğu da yazar.
+- **Tanılama dosyasını indir** düğmesi artık portal açıkken her zaman görünür (doldurmadan önce de, hepsi doğrulandıysa da). İçinde portal
+  sayfasının yapısı vardır; yazdığınız değerler yoktur.
+- **İlk faturada şu dört yere bakın:** Onay Hiyerarşileri · Ft. Seri Kodu · İadeye Konu Olan Fatura tablosu · satırdaki Mal/Hizmet.
+  Sonra Parity'de **Bütün adımlar**'ı açıp ekran görüntüsünü alın, **Tanılama dosyasını indir**'e basın ve ikisini iletin.
+- Parity yine **Kaydet**'e basmaz; toplu kesim bu sürümde yok.
+- Bu sürümde veritabanı adımı yok.
+
+## Önceki sürümde yeni (7 Aralık 2026, sabah)
 - **Portaldaki formu Parity doldurur.** İade faturası → durumu **Hazır** olan bir faturada **Ayrıntı** → sağda **Portalda doldur** bölümü:
   1. **Portalı aç** — portal ayrı bir tarayıcı penceresinde açılır. Girişi siz yaparsınız (şifre ve doğrulama resmi); Parity şifrenizi görmez.
   2. **Bu faturayı portalda doldur** — Parity "Fatura Oluştur"a basar (şirket sorarsa siz seçip Tamam deyin), sonra formu baştan sona yazar:
@@ -39,7 +53,7 @@ Program klasörünü elle değiştirmek `git pull`'u bozar. O zaman: Parity'yi k
 - Parity'nin açtığı tarayıcı penceresi ayrıdır; kendi Edge pencerelerinize ve kayıtlı şifrelerinize dokunmaz. İş bitince pencereyi kapatabilirsiniz.
 - Bu sürüm veritabanına bir adım ekler; açılışta kendiliğinden uygulanır, verileriniz yerinde kalır.
 
-## Önceki sürümde yeni (6 Aralık 2026)
+## Daha önce yeni (6 Aralık 2026)
 - **İade faturası** (yan menüde yeni bölüm): SAP'in açık kalem listesini (Excel) ve listedeki faturaların **XML** dosyalarını bırakın.
   Parity her faturayı SAP kaydıyla eşler, SAP tutarını faturanın KDV hariç tutarıyla kuruşu kuruşuna karşılaştırır ve tutan her fatura
   için portala yazılacak değerleri sırasıyla gösterir (alıcı, kur, tarihler, satırlar; KDV'siz satırda 351). **Ayrıntı**'ya basınca

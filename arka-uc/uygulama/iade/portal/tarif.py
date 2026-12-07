@@ -3,8 +3,18 @@ Portal formunun tarifi (T-220) — hazırlanan iade faturası değerlerinden (fo
 yazılan nasıl doğrulanacak" adım listesi. Saf: tarayıcı, veritabanı, saat yok (bugünün tarihi dışarıdan verilir).
 
 Kaynak: Tuğçe'nin iş aktarım belgesindeki sıra ve kendi aracının kaydı (01.12.2026; kod okunarak, çalıştırılmadan). Sıra onunkiyle
-aynıdır: tasarım kodu → VKN (portal firma bilgisini getirir; beklenir) → adres → şehir → fatura tipi → fatura tarihi → senaryo → seri
-→ döviz → iade edilen fatura (bölüm açılır, tarih ve no yazılır, "Ekle") → her kalem için satır.
+aynıdır: tasarım kodu → onay hiyerarşisi → VKN (portal firma bilgisini getirir; beklenir) → adres → şehir → fatura tipi → fatura
+tarihi → senaryo → seri → döviz → iade edilen fatura (tabloya satır) → her kalem için satır.
+
+🔴 İlk gerçek deneme (Tuğçe, 07.12.2026 — T-222; portalı Parity'yi yazan yine görmedi, Tuğçe'nin ekran görüntülerinden): form büyük
+ölçüde doldu (alıcı, kur, satır, 351) ama dört şey eksik kaldı; düzeltmeleri bu dosyada:
+- "Onay Hiyerarşileri" zorunlu bir listeymiş; tarifte hiç yoktu → kuruma özel ayardan seçilir (boşsa "ayarlı değil").
+- Serinin etiketi "Ft. Seri Kodu"ymuş; etiket deseni tutmadı → desen genişletildi.
+- Satır tablosunun başlıkları "Mal Hizmet Kodu" ve "Mal/Hizmet"miş; ad sütunu "yazılabilir sütunların ikincisi" diye aranıyordu, "Sıra
+  No" da yazılabilir olunca ad KOD sütununa yazıldı ve geri okuma "doğru" dedi (aynı yazı). Sütun artık önce TAM başlığıyla aranır;
+  bir satırda aynı sütuna iki adım yazamaz (doldurucu.py — `kolon_kullanildi`).
+- "İadeye konu olan fatura" bir tabloymuş ("Satır Ekle"); tarih ve numara alanları görünür değilken yazılmış sayıldı, tablo boş kaldı
+  → üç düzen de tanınır (iade_satiri.js) ve görünmeyen alana yazılmaz (yardimci.js — `alan_gorunmuyor`).
 
 Alanı bulma kuralı (yardimci.js `coz`): seçenekler sırayla denenir, TAM BİR alan veren ilk seçenek kazanır.
 - Kalıcı kimliği bilinen alan kimliğiyle bulunur (txtVKN, nmbDOVIZKURU … — Tuğçe'nin kaydından; portalın kendi verdiği adlar).
@@ -13,7 +23,8 @@ Alanı bulma kuralı (yardimci.js `coz`): seçenekler sırayla denenir, TAM BİR
 - `zayif` / `kacinci` ile bulunan alan zayıf kanıttır: yazılır ama "kontrol edin" diye işaretlenir (doldurucu.py).
 Desenler küçük harf ve aksansızdır (yardimci.js `kat` ile aynı katlama — aşağıdaki `kat`).
 
-Kuruma özel değer burada YOK: tasarım kodu ve seri hazırlanan formdan (ayardan) gelir; boşsa o adım "ayarlı değil" diye atlanır.
+Kuruma özel değer burada YOK: tasarım kodu, onay hiyerarşisi ve seri hazırlanan formdan (ayardan) gelir; boşsa o adım "ayarlı değil"
+diye atlanır.
 """
 
 from __future__ import annotations
@@ -28,9 +39,13 @@ FORM_KIMLIGI = "txtVKN"  # fatura formunun çerçevesi bu alanla tanınır
 ANA_DUGME = r"^fatura olustur$"  # ana sayfada yeni formu açan düğmenin yazısı (katlanmış)
 BOS_OLMALI = ("txtVKN", "txtiadeFaturaid")  # doldurmaya başlarken dolu olmamalı: dolu form ikinci kez doldurulmaz
 IZGARA = [{"basliklar": ["miktar", "birim fiyat"]}, {"basliklar": ["miktar"]}, {"enAz": 25}]
+# Tablonun KENDİ "Satır Ekle" düğmesi (`icinde`): sayfada aynı yazılı dört düğme var (şirket tanıtıcıları, iade edilen fatura, mal /
+# hizmet, vergi ara toplamları). Tablonun içinde bulunamazsa sayfada TEK olan aynı yazılı düğme (birden çoksa seçilmez).
 SATIR_DUGMESI = [{"tur": "dugme", "etiket": "^(satir ekle|yeni satir)$", "icinde": True}, {"tur": "dugme", "etiket": "satir ekle"},
                  {"tur": "dugme", "etiket": "^(ekle|yeni)$", "icinde": True},
                  {"tur": "dugme", "simge": "add|ekle|plus|new", "icinde": True, "zayif": True}]
+IADE_NO, IADE_TARIH = "txtiadeFaturaid", "dfIadeFaturaIssueDate"  # portalın kalıcı kimlikleri: formdaki alan ya da tablonun düzenleyicisi
+IADE_IZGARA = [{"basliklar": ["^fatura no$", "kagit fatura"]}, {"basliklar": ["^fatura no$", "tarih"]}]  # "iadeye konu olan fatura" tablosu
 _PARA_ADLARI = {"USD": "abd dolari|amerikan dolari|dolar", "EUR": "euro|avro", "GBP": "ingiliz sterlini|sterlin", "CHF": "isvicre frangi",
                 "TRY": "turk lirasi.*"}
 _HARF = str.maketrans({"İ": "i", "I": "i", "ı": "i", "Ş": "s", "ş": "s", "Ğ": "g", "ğ": "g", "Ü": "u", "ü": "u", "Ö": "o", "ö": "o",
@@ -88,11 +103,15 @@ def _para_birimi(kod: str) -> list[dict[str, Any]]:
 
 
 def _baslik(form: dict[str, Any], bugun: date) -> list[Adim]:
-    alici = form["alici"]
+    alici, onay = form["alici"], form["onayHiyerarsisi"]
     adimlar = [
         _sec("tasarimKodu", [{"tur": "combo", "etiket": "^tasarim kodu"}, {"tur": "combo", "icerik": [tam(form["tasarimKodu"])]}],
              [{"nerede": "gorunen", "duzen": tam(form["tasarimKodu"])}, {"nerede": "deger", "duzen": tam(form["tasarimKodu"])}],
              form["tasarimKodu"], "alici", sakin=True, atla="" if form["tasarimKodu"] else "ayar_yok"),
+        # Yalnız ETİKETİYLE aranır: listesinin içeriği tasarım kodununkiyle aynı yazıyı taşıyabilir (iki ayrı liste, benzer adlar).
+        _sec("onayHiyerarsisi", [{"tur": "combo", "etiket": "^onay hiyerars"}],
+             [{"nerede": "gorunen", "duzen": tam(onay)}, {"nerede": "deger", "duzen": tam(onay)}],
+             onay, "alici", sakin=True, atla="" if onay else "ayar_yok"),
         _yaz("vkn", ("txtVKN",), alici["kimlik"], "alici", sakin=True),
         _yaz("sokak", ("txtStreet",), alici["sokak"], "alici"),
         _yaz("binaNo", ("txtBuildingNo", "txtBuilding"), alici["binaNo"], "alici"),
@@ -112,11 +131,12 @@ def _baslik(form: dict[str, Any], bugun: date) -> list[Adim]:
              sakin=True),
     ]
     seri = _kacis(kat(form["seri"]))
+    # Etiket gerçek portalda "Ft. Seri Kodu"; seçenek "<seri> - <yıl> - <sıradaki no> (<tarih>)" biçiminde (07.12.2026 ekran görüntüsü)
     adimlar.append(_sec(
-        "seri", [{"tur": "combo", "etiket": "^(seri|fatura seri|seri no|on ek)"}, {"tur": "combo", "icerik": [f"^{seri} ?-"]}],
+        "seri", [{"tur": "combo", "etiket": r"^((ft|fat|fatura)\.? ?)?seri|^on ek"}, {"tur": "combo", "icerik": [f"^{seri} ?-"]}],
         [{"nerede": "gorunen", "duzen": f"^{seri} ?- ?{bugun.year}( |-|$)"}, {"nerede": "gorunen", "duzen": f"^{seri} ?-"},
          {"nerede": "gorunen", "duzen": f"^{seri}$"}, {"nerede": "deger", "duzen": f"^{seri}$"}],
-        form["seri"], "fatura", olcut="onek", sorgular=(form["seri"],), atla="" if form["seri"] else "ayar_yok"))
+        form["seri"], "fatura", olcut="onek", sorgular=(form["seri"],), sakin=True, atla="" if form["seri"] else "ayar_yok"))
     return adimlar + _doviz(form) + _iade(form)
 
 
@@ -137,12 +157,19 @@ def _doviz(form: dict[str, Any]) -> list[Adim]:
 
 
 def _iade(form: dict[str, Any]) -> list[Adim]:
+    """İade edilen asıl fatura (tarih + numara). Portalın bu bölümü üç düzende olabilir (iade_satiri.js: alan · satir · pencere);
+    `iadeBolumu` hangisi olduğunu bulur, sonraki üç adım ona göre çalışır (doldurucu.py satırın kaydını taşır). Sonuç her düzende aynı
+    yoldan doğrulanır: numara, sayfadaki bir tablonun kayıtlarına TAM BİR kez girmiş olmalı."""
+    ortak = {"izgara": IADE_IZGARA, "form": FORM_KIMLIGI}
+    tarih, no = form["asilFaturaTarihi"], form["asilFaturaNo"]
     return [
-        Adim("iadeBolumu", "ac", {"bul": [{"id": "dfIadeFaturaIssueDate"}]}, grup="iade"),
-        _yaz("asilFaturaTarihi", ("dfIadeFaturaIssueDate",), form["asilFaturaTarihi"], "iade", tur="tarih"),
-        _yaz("asilFaturaNo", ("txtiadeFaturaid",), form["asilFaturaNo"], "iade"),
-        Adim("iadeEkle", "tikla", {"bul": [{"tur": "dugme", "etiket": "^ekle$", "yakin": "txtiadeFaturaid"}]}, grup="iade", sakin=True),
-        Adim("iadeListesi", "depoda_ara", {"deger": form["asilFaturaNo"]}, beklenen=form["asilFaturaNo"], olcut="bir", grup="iade"),
+        Adim("iadeBolumu", "iade_ac", {"alan": IADE_NO, "dugme": SATIR_DUGMESI, **ortak}, grup="iade"),
+        Adim("asilFaturaTarihi", "iade_yaz", {"bul": [{"id": IADE_TARIH}], "kolon": [{"baslik": "tarih"}], "tur": "tarih", "deger": tarih, **ortak},
+             beklenen=tarih, olcut="tarih", grup="iade", atla="" if tarih else "asilda_yok"),
+        Adim("asilFaturaNo", "iade_yaz", {"bul": [{"id": IADE_NO}], "kolon": [{"baslik": "^fatura no$"}], "tur": "metin", "deger": no, **ortak},
+             beklenen=no, olcut="metin", grup="iade", atla="" if no else "asilda_yok"),
+        Adim("iadeEkle", "iade_ekle", {"alan": IADE_NO, **ortak}, grup="iade", sakin=True),
+        Adim("iadeListesi", "depoda_ara", {"deger": no}, beklenen=no, olcut="bir", grup="iade"),
     ]
 
 
@@ -159,11 +186,16 @@ def _kolon(baslik: str, kesin: str, **yer: int) -> list[dict[str, Any]]:
 def _satir(no: int, satir: dict[str, Any]) -> list[Adim]:
     oran = sayi_yaz(satir["kdvOrani"])
     oran_deseni = _kacis(oran) + r"([.,]0+)?"
+    # Kod, ad ve miktar sütunu yalnız BAŞLIĞIYLA aranır (gerçek portalda "Mal Hizmet Kodu", "Mal/Hizmet", "Miktar"). "Yazılabilir
+    # sütunların n'incisi" diye aranmaz: 🔴 07.12.2026'da "Sıra No" da yazılabilir çıkınca ad, kod sütununa yazılmış ve geri okuma
+    # "doğru" demişti. Başlığı tanınmayan sütuna yazılmaz (adım "yazılamadı" olur; tanılama dosyası başlıkları gösterir).
+    kod = [{"baslik": "^mal.?hizmet kod"}, {"baslik": "^(urun |stok )?kod(u)?$"}]
+    ad = [{"baslik": "^mal.?hizmet$"}, {"baslik": "^mal.?hizmet (adi|aciklama|cinsi)"}, {"baslik": "^(aciklama|adi)"}]
     adimlar = [
         Adim("satirEkle", "satir_ekle", {"izgara": IZGARA, "dugme": SATIR_DUGMESI}, grup="satir", satir=no),
-        _hucre("kod", no, _kolon("kod", "^(mal.?hizmet )?kod", duzenlenebilir=0), "metin", satir["kod"], "metin"),
-        _hucre("aciklama", no, _kolon("aciklama|adi|mal.?hizmet", "aciklama", duzenlenebilir=1), "metin", satir["aciklama"], "metin"),
-        _hucre("miktar", no, _kolon("miktar", "^miktar", duzenlenebilir=2), "sayi", satir["miktar"], "sayi"),
+        _hucre("kod", no, kod, "metin", satir["kod"], "metin"),
+        _hucre("aciklama", no, ad, "metin", satir["aciklama"], "metin"),
+        _hucre("miktar", no, [{"baslik": "^miktar$"}, {"baslik": "^miktar"}], "sayi", satir["miktar"], "sayi"),
         _hucre("birim", no, _kolon("birim", "^(birim|olcu birimi)$", sira=5), "secim", satir["birim"], "gorunen",
                ara=[{"nerede": "gorunen", "duzen": tam(satir["birim"])}, {"nerede": "deger", "duzen": tam(satir["birim"])}],
                sorgular=[satir["birim"][:3], ""]),

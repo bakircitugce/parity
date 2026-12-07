@@ -36,6 +36,7 @@ from ...oturum import istemci_adresi, rol_gerekli
 from ...sirketler import Sirket, secili_sirket
 from ...veritabani import baglanti
 from .. import gorunum, saklama
+from ..form import KurumSabitleri
 from . import kayit
 from .robot import PortalHatasi, Robot
 
@@ -96,8 +97,7 @@ def _govde(robot: Robot, bag: psycopg.Connection, sirket: Sirket) -> dict[str, o
 
 def _kalem(istek: Request, bag: psycopg.Connection, sirket: Sirket, referans: str) -> dict[str, object]:
     """Kalemin sunucunun kurduğu güncel hâli; referans şirketin iade listesinde yoksa 404."""
-    ayar = istek.app.state.ayarlar
-    calisma = gorunum.govde(saklama.gecerli(bag, sirket.id), ayar.iade_tasarim_kodu, ayar.iade_seri)
+    calisma = gorunum.govde(saklama.gecerli(bag, sirket.id), KurumSabitleri.ayardan(istek.app.state.ayarlar))
     for kalem in calisma["kalemler"]:  # type: ignore[union-attr]
         if kalem["referans"] == referans:
             return kalem

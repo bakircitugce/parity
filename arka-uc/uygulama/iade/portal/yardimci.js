@@ -11,6 +11,8 @@
 //   - tablo hücresi portalın kendi düzenleme yoluyla yazılır (izgara.js) — portalın hesapları ve denetimleri elle yazılmış gibi çalışır;
 //   - her işten sonra alanın değeri GERİ OKUNUR ve döndürülür; doğru mu, yanlış mı kararını Parity verir (doldurucu.py).
 // Bulunamayan ya da birden çok aday çıkan alan için TAHMİN YAPILMAZ: {tamam: false, kod, ayrinti} döner.
+// 🔴 Görünmeyen (çizilmemiş) alana da yazılmaz — `alan_gorunmuyor`: ExtJS değeri bileşende tutar ve geri okuma "doğru" der ama forma
+//    hiçbir şey girmez (07.12.2026 ilk gerçek deneme: iade edilen faturanın tarihi ve numarası böyle "yazılmış" sayıldı, tablo boş kaldı).
 // Karşılaştırmalar Türkçe harf ve büyük-küçük harf ayrımı gözetmez (kat): desenler küçük harf ve aksansız yazılır.
 
 var E = window.Ext;
@@ -253,6 +255,7 @@ KOMUT.yaz = function (a) {
   var b = coz(a.bul); if (!b.c) return bulunamadi(b);
   var f = b.c, u = uyari(f); if (u) return hata('pencere', u);
   ac(f);
+  if (!(f.rendered && gorunur(dom(f)))) return hata('alan_gorunmuyor', { etiket: kisa(etiketi(f)) });
   // Kilitli alana yazılmaz; o anki değeri döner (kapali: true). Değer zaten doğruysa sorun yok — kararı Parity verir (doldurucu.py).
   if (!(f.disabled || f.readOnly)) { odakla(f); yazDeger(f, a.tur, a.deger); birak(f); }
   return Object.assign({ tamam: true, zayif: !!b.zayif }, alanDurumu(f));
@@ -261,6 +264,7 @@ KOMUT.sec = async function (a) {
   var b = coz(a.bul); if (!b.c) return bulunamadi(b);
   var c = b.c, u = uyari(c); if (u) return hata('pencere', u);
   ac(c);
+  if (!(c.rendered && gorunur(dom(c)))) return hata('alan_gorunmuyor', { etiket: kisa(etiketi(c)) });
   var s = await secenekAra(c, a.ara, a.sorgular, a.sure);
   if (!s.kayit) return hata(s.belirsiz ? 'secenek_belirsiz' : 'secenek_yok', { sayi: s.belirsiz || s.sayi, ornek: s.ornek, etiket: kisa(etiketi(c)) });
   if (!(c.disabled || c.readOnly)) { odakla(c); kayitSec(c, s.kayit); birak(c); }  // kilitli listede seçim yapılmaz; o anki değeri döner

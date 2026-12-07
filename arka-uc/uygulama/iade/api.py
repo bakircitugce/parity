@@ -29,6 +29,7 @@ from ..oturum import istemci_adresi, rol_gerekli
 from ..sirketler import Sirket, secili_sirket
 from ..veritabani import baglanti
 from . import gorunum, okuma, saklama
+from .form import KurumSabitleri
 
 yonlendirici = APIRouter()
 YAZAN = rol_gerekli("hazirlayan", "yonetici")
@@ -41,8 +42,7 @@ def modul_acik(istek: Request) -> None:
 
 
 def _calisma(istek: Request, bag: psycopg.Connection, sirket: Sirket) -> dict[str, object]:
-    ayar = istek.app.state.ayarlar
-    return gorunum.govde(saklama.gecerli(bag, sirket.id), ayar.iade_tasarim_kodu, ayar.iade_seri)
+    return gorunum.govde(saklama.gecerli(bag, sirket.id), KurumSabitleri.ayardan(istek.app.state.ayarlar))
 
 
 def _ret(hata: okuma.BelgeHatasi) -> UygulamaHatasi:

@@ -8,16 +8,18 @@
 // - Yeni satır, "Satır ekle" düğmesine basılıp depoya giren YENİ kayıttan tanınır; sonraki hücreler o kaydın kimliğiyle bulunur
 //   (satır numarası kayarsa yanlış satıra yazılmasın).
 // - Muafiyet (351) listeden KODLA seçilir: önce listenin sakladığı kod, sonra kaydın herhangi bir alanı, sonra yazının içindeki sayı.
-// - Her hücreden sonra kayıttaki değer ve hücrede görünen yazı geri okunur.
+// - Her hücreden sonra kayıttaki değer ve hücrede görünen yazı geri okunur; hangi sütuna yazıldığı (başlığı) da döner.
+// - Bir satırda aynı sütuna iki adım yazamaz (`kullanilan`): ikinci adım `kolon_kullanildi` ile reddedilir — yanlış bulunan sütun,
+//   önceki adımın yazdığını sessizce ezmesin (07.12.2026: mal / hizmet adı, kod sütununa yazılmıştı).
 
 function basliklar(g) {
   var cm = g.getColumnModel(), liste = [];
   for (var k = 0; k < cm.getColumnCount(); k++) liste.push(kat(cm.getColumnHeader(k)));
   return liste;
 }
-// Seçenek: {basliklar: [desen…]} (hepsi bir sütun başlığında geçmeli) ve/ya {enAz: sütun sayısı}.
-function izgaraBul(secenekler) {
-  var adaylar = hepsi().filter(function (c) { return turMu(c, 'izgara') && c.getColumnModel && c.getStore; });
+// Seçenek: {basliklar: [desen…]} (hepsi bir sütun başlığında geçmeli) ve/ya {enAz: sütun sayısı}. `duz`: yerinde yazılamayan (düz) tablo da sayılır.
+function izgaraBul(secenekler, duz) {
+  var adaylar = hepsi().filter(function (c) { return (duz || turMu(c, 'izgara')) && c.getColumnModel && c.getStore; });
   var gorunenler = adaylar.filter(function (c) { return c.rendered && gorunur(dom(c)); });
   if (gorunenler.length) adaylar = gorunenler;
   var denenen = [];
@@ -90,8 +92,10 @@ KOMUT.hucre = async function (a) {
   if (satir < 0) return hata('satir_yok');
   var kb = kolonBul(grid, a.kolon);
   if (kb.k < 0) return hata(kb.denenen.some(function (d) { return d.sayi > 1; }) ? 'kolon_belirsiz' : 'kolon_bulunamadi', { denenen: kb.denenen });
-  var k = kb.k, alan = cm.getDataIndex(k), bilgi = { baslik: kisa(kat(cm.getColumnHeader(k))), sira: k, zayif: !!kb.zayif, secenek: kb.secenek };
+  var k = kb.k, alan = cm.getDataIndex(k), bilgi = { baslik: kisa(kat(cm.getColumnHeader(k))), sira: k, zayif: !!kb.zayif, secenek: kb.secenek,
+    yer: kisa(String(cm.getColumnHeader(k) || '').replace(/<[^>]*>/g, ' ').replace(/\s+/g, ' ').trim(), 60) };
   if (a.yalnizOku) return Object.assign({ tamam: true, okunan: metinle(depo.getAt(satir).get(alan)), hucre: hucreMetni(grid, satir, k) }, bilgi);
+  if ((a.kullanilan || []).indexOf(k) >= 0) return hata('kolon_kullanildi', bilgi);
   if (!cm.isCellEditable(k, satir)) return hata('hucre_kapali', bilgi);
 
   var ed = null, f = null, ek = {};

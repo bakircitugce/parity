@@ -58,21 +58,33 @@ function yazisiUyanlar(desen) {
   return bulunan;
 }
 
-// Ana sayfadaki (çerçevenin dışındaki) düğme: yazısı desene TAM uyan, görünen, en içteki öğe. ExtJS gerekmez.
+// Açık sekmenin başlığı mı (sekme şeridinin içinde): form açıkken aynı yazı ("Fatura Oluştur") orada da durur; ona basmak yeni form AÇMAZ.
+function sekmeBasligi(o) {
+  for (var p = o; p && p !== document.body; p = p.parentNode) {
+    if ((typeof p.className === 'string' && /(^|\s)x-tab-strip/.test(p.className)) || (p.getAttribute && p.getAttribute('role') === 'tablist')) return true;
+  }
+  return false;
+}
+function anaDugmeler(duzen) {
+  var hepsi_ = yazisiUyanlar(new RegExp(duzen)), menude = hepsi_.filter(function (o) { return !sekmeBasligi(o); });
+  return { menude: menude, sekmede: hepsi_.length - menude.length };
+}
+// Ana sayfadaki (çerçevenin dışındaki) düğme / menü satırı: yazısı desene TAM uyan, görünen, en içteki öğe; sekme başlığı sayılmaz
+// (T-222: gerçek portalda "Fatura Oluştur" soldaki menü ağacında; form açılınca aynı ad sekme başlığında da görünür). ExtJS gerekmez.
 KOMUT.ana_dugme = function (a) {
-  var bulunan = yazisiUyanlar(new RegExp(a.duzen));
-  if (!bulunan.length) return hata('dugme_bulunamadi');
-  tikla(bulunan[0]);
-  return { tamam: true, sayi: bulunan.length };
+  var d = anaDugmeler(a.duzen);
+  if (!d.menude.length) return hata('dugme_bulunamadi', { sekmede: d.sekmede });
+  tikla(d.menude[0]);
+  return { tamam: true, sayi: d.menude.length, sekmede: d.sekmede };
 };
 
 // Ana sayfanın (çerçevenin dışı) kısa görünümü: form açılamadığında "ne vardı" sorusunun cevabı. Yazı içerikleri değil, yalnız sayılar ve
 // çerçeve adları; aranan düğmenin kaç yerde göründüğü.
 KOMUT.ana_harita = function (a) {
-  var cerceveler = [], dugme = yazisiUyanlar(new RegExp(a.duzen)).length;
+  var cerceveler = [], d = anaDugmeler(a.duzen), dugme = d.menude.length;
   Array.prototype.forEach.call(document.querySelectorAll('iframe'), function (f) { cerceveler.push({ ad: kisa(f.name, 60), gorunur: gorunur(f) }); });
   return { tamam: true, harita: { ext: E && E.version ? kisa(E.version, 20) : null, yol: kisa(location.pathname, 120), cerceveler: cerceveler.slice(0, 40),
-    dugme: dugme, pencere: E && E.MessageBox ? uyari() : null } };
+    dugme: dugme, sekmeBasligi: d.sekmede, pencere: E && E.MessageBox ? uyari() : null } };
 };
 
 // Doldurmaya başlamadan önce: form boş mu (alanlar dolu mu, tabloda satır var mı), açık uyarı var mı. Yalnız okur.

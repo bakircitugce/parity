@@ -9,17 +9,24 @@ faturadan birebir alınır." Buradaki her değer ya asıl faturanın XML'inden o
   Fatura tarihi bugündür: bu değer burada ÜRETİLMEZ (saat yok); ekran "bugün" der.
 - Asıl faturanın her kalemi bir satır: kod ve açıklama "IADE FATURASI", miktar 1, birim Adet, birim fiyat kalemin KDV hariç tutarı,
   KDV oranı kalemin oranı. Oran %0 ise muafiyet kodu 351, değilse BOŞ (Tuğçe 06.12: "KDV 0'sa her zaman 351").
-- Tasarım kodu ve seri kuruma özeldir: ayardan gelir (IADE_TASARIM_KODU, IADE_SERI); boşsa listede yer almaz.
+- Tasarım kodu, onay hiyerarşisi ve seri kuruma özeldir ve her faturada aynıdır: ayardan gelir (IADE_TASARIM_KODU,
+  IADE_ONAY_HIYERARSISI, IADE_SERI — `KurumSabitleri`); boş olan listede yer almaz. Onay hiyerarşisi 07.12.2026'da eklendi (T-222;
+  Tuğçe ilk gerçek denemeden sonra: portalda zorunlu alan, "her faturada otomatik ve sabit gelsin").
 Bu gövde yalnız fatura basit kurala uyuyorsa ve SAP tutarı tutuyorsa kurulur (karsilastirma.py); tahminle doldurulan alan yoktur.
 """
 
 from __future__ import annotations
 
+from dataclasses import dataclass
 from decimal import Decimal
+from typing import TYPE_CHECKING
 
 from .. import para
 from .fatura_denetimi import ULUSAL_PARA_BIRIMI, kdv_orani, kdv_toplami
 from .fatura_xml import AsilFatura, Taraf
+
+if TYPE_CHECKING:
+    from ..ayarlar import Ayarlar
 
 FATURA_TIPI = "IADE"
 SENARYO = "TEMELFATURA"
@@ -27,6 +34,20 @@ MAL_HIZMET = "IADE FATURASI"  # kod ve açıklama
 MIKTAR = "1"
 BIRIM = "Adet"
 SIFIR_KDV_MUAFIYETI = "351"  # KDV - İstisna Olmayan Diğer
+
+
+@dataclass(frozen=True)
+class KurumSabitleri:
+    """Kuruma özel, her iade faturasında aynı yazılan değerler. Koda yazılmaz: kurulumun ayarından gelir. Boş olan hazırlanan listede
+    yer almaz; portalı doldururken o adım "ayarlı değil" diye atlanır (insan seçer)."""
+
+    tasarim_kodu: str = ""
+    onay_hiyerarsisi: str = ""
+    seri: str = ""
+
+    @classmethod
+    def ayardan(cls, ayar: Ayarlar) -> KurumSabitleri:
+        return cls(ayar.iade_tasarim_kodu, ayar.iade_onay_hiyerarsisi, ayar.iade_seri)
 
 
 def oran_yazisi(oran: Decimal) -> str:
@@ -40,7 +61,7 @@ def taraf_govdesi(taraf: Taraf) -> dict[str, str]:
             "ulke": taraf.ulke, "vergiDairesi": taraf.vergi_dairesi}
 
 
-def form_kur(fatura: AsilFatura, kur: str, kur_kaynagi: str, tasarim_kodu: str = "", seri: str = "") -> dict[str, object]:
+def form_kur(fatura: AsilFatura, kur: str, kur_kaynagi: str, kurum: KurumSabitleri = KurumSabitleri()) -> dict[str, object]:
     """İade faturası formunun değerleri. Çağıran, faturanın basit kurala uyduğunu ve kurun seçildiğini önceden denetlemiş olmalı:
     oranı belirsiz kalemde ya da kursuz dövizli faturada ValueError (eksik değerle form kurulmaz)."""
     dovizli = fatura.para_birimi != ULUSAL_PARA_BIRIMI
@@ -55,7 +76,7 @@ def form_kur(fatura: AsilFatura, kur: str, kur_kaynagi: str, tasarim_kodu: str =
                          "birim": BIRIM, "birimFiyat": para.duz_yaz(kalem.tutar), "kdvOrani": oran_yazisi(oran),
                          "muafiyetKodu": SIFIR_KDV_MUAFIYETI if oran == 0 else ""})
     return {
-        "tasarimKodu": tasarim_kodu, "seri": seri,
+        "tasarimKodu": kurum.tasarim_kodu, "onayHiyerarsisi": kurum.onay_hiyerarsisi, "seri": kurum.seri,
         "alici": taraf_govdesi(fatura.satici),
         "faturaTipi": FATURA_TIPI, "senaryo": SENARYO,
         "paraBirimi": fatura.para_birimi, "ulusalParaBirimi": ULUSAL_PARA_BIRIMI,

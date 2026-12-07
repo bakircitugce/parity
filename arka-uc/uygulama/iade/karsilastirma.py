@@ -24,7 +24,7 @@ from decimal import Decimal
 from .. import para
 from .fatura_denetimi import Engel, engeller, kdv_orani, kur_sec, oran_toplamlari
 from .fatura_xml import KDV, AsilFatura
-from .form import SIFIR_KDV_MUAFIYETI, form_kur
+from .form import SIFIR_KDV_MUAFIYETI, KurumSabitleri, form_kur
 from .sap_dokumu import SapDokumu, SapSatiri, SatirHatasi
 
 DURUMLAR = ("hazir", "fatura_yok", "tutar_tutmuyor", "para_birimi_tutmuyor", "elle_bakilmali", "kapali")
@@ -97,8 +97,8 @@ def _uyarilar(satirlar: list[SapSatiri], fatura: AsilFatura, kur_kaynagi: str, t
     return uyarilar
 
 
-def _kalem(referans: str, satirlar: list[SapSatiri], hatalar: list[SatirHatasi], eslesen: list[OkunanFatura], tasarim_kodu: str,
-           seri: str) -> KalemSonucu:
+def _kalem(referans: str, satirlar: list[SapSatiri], hatalar: list[SatirHatasi], eslesen: list[OkunanFatura],
+           kurum: KurumSabitleri) -> KalemSonucu:
     para_birimleri = sorted({s.para_birimi for s in satirlar})
     toplam = para.topla(s.tutar for s in satirlar) if satirlar and len(para_birimleri) == 1 else None
     nedenler = _sap_nedenleri(satirlar, hatalar, para_birimleri, toplam)
@@ -128,13 +128,13 @@ def _kalem(referans: str, satirlar: list[SapSatiri], hatalar: list[SatirHatasi],
     else:
         durum = "hazir"
     if fatura is not None and not nedenler and pb_tutuyor and fark == 0:
-        form = form_kur(fatura, kur, kur_kaynagi, tasarim_kodu, seri)
+        form = form_kur(fatura, kur, kur_kaynagi, kurum)
     return KalemSonucu(referans=referans, durum=durum, nedenler=tuple(nedenler), uyarilar=tuple(uyarilar), satirlar=tuple(satirlar),
                        sap_toplami=toplam, sap_para_birimi=para_birimleri[0] if len(para_birimleri) == 1 else "", fatura=okunan,
                        fark=fark, form=form)
 
 
-def karsilastir(dokum: SapDokumu | None, faturalar: list[OkunanFatura], tasarim_kodu: str = "", seri: str = "") -> Sonuc:
+def karsilastir(dokum: SapDokumu | None, faturalar: list[OkunanFatura], kurum: KurumSabitleri = KurumSabitleri()) -> Sonuc:
     """Dökümün her kalemini faturasıyla eşler ve sonucunu kurar; döküm yoksa kalem yoktur (faturalar "sahipsiz" listelenir)."""
     numaraya: dict[str, list[OkunanFatura]] = {}
     for okunan in faturalar:
@@ -150,7 +150,7 @@ def karsilastir(dokum: SapDokumu | None, faturalar: list[OkunanFatura], tasarim_
             hatalar.setdefault(hata.referans, []).append(hata)
         for kayit in (*dokum.satirlar, *dokum.hatalar):
             ilk_satir[kayit.referans] = min(ilk_satir.get(kayit.referans, kayit.satir_no), kayit.satir_no)
-    kalemler = tuple(_kalem(ref, satirlar.get(ref, []), hatalar.get(ref, []), numaraya.get(ref, []), tasarim_kodu, seri)
+    kalemler = tuple(_kalem(ref, satirlar.get(ref, []), hatalar.get(ref, []), numaraya.get(ref, []), kurum)
                      for ref in sorted(ilk_satir, key=lambda r: ilk_satir[r]))
     return Sonuc(kalemler=kalemler,
                  sahipsiz=tuple(o for no, liste in numaraya.items() if no not in ilk_satir for o in liste),
