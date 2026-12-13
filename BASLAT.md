@@ -1,6 +1,6 @@
 # Parity — başlatma
 
-Sürüm: bkz. `surum.txt` (bu sürüm: `0.1.0-20261213.0227` — İade faturasında yeni: toplu kesim; önceki sürümlerin her şeyi içinde).
+Sürüm: bkz. `surum.txt` (bu sürüm: `0.1.0-20261213.1950` — İade faturasında: toplu kesimin düzeltmesi (iade satırı, senaryo); önceki sürümlerin her şeyi içinde).
 
 ## İlk kez (bir kere)
 1. PyCharm → alttaki **Terminal** → şu iki satır (her birinden sonra Enter):
@@ -25,7 +25,16 @@ Sürüm: bkz. `surum.txt` (bu sürüm: `0.1.0-20261213.0227` — İade faturası
 Program klasörünü elle değiştirmek `git pull`'u bozar. O zaman: Parity'yi kapatın → Terminal: `cd C:\Parity` → `ren uygulama uygulama_eski_20261120`
 (eski klasör silinmez, kenarda durur) → yukarıdaki `git clone` satırı → `C:\Parity\uygulama\Parity.cmd`. Verileriniz (`C:\Parity\veri`) yerinde kalır, şifreniz değişmez.
 
-## Bu sürümde yeni (13 Aralık 2026) — toplu kesim
+## Bu sürümde yeni (13 Aralık 2026 akşam) — toplu kesimin düzeltmesi
+- Toplu kesim ilk faturada **"İadeye konu olan fatura" bölümünde** duruyordu ("birden çok düğme var"). Düzeldi: Parity o bölümün kendi
+  **Satır Ekle**'sini buluyor; asıl faturanın **tarihi ve numarası** satıra kendiliğinden yazılıyor.
+- **Senaryo:** Parity **Temel Fatura**'yı seçer. Portal onu sonradan değiştirirse yeniden seçer; en sonda bir kez daha bakar — Temel Fatura
+  değilse o faturayı **kaydetmez** ve durur.
+- Bir faturada durursa: o faturayı portalda düzeltip **"Kaydet"e siz basın**, faturanın Ayrıntı'sından **"Portalda kaydettim"** deyin.
+  Kalan faturalar için **Toplu kesimi başlat**'a yeniden basın (durduğu fatura sıraya yeniden alınmaz).
+- Gerçek portalda henüz denenmedi. İlk faturada yine durursa: ekran görüntüsü + **Tanılama dosyasını indir** → iletin.
+
+## Önceki (13 Aralık 2026 sabah) — toplu kesim
 - İade faturası sayfasında, **SAP kalemleri**nin üstünde **Toplu kesim** bölümü var. Parity hazır faturaları sırayla portala yazar ve her
   birini **taslak olarak kaydeder** ("Kaydet"). **"Kaydet ve Gönder"e basmaz: göndermeyi portalda siz yaparsınız.**
 - Nasıl: **Portalı aç** → portala kendiniz girin → **Toplu kesimi başlat**.

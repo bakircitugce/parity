@@ -4,7 +4,8 @@ yazılan nasıl doğrulanacak" adım listesi. Saf: tarayıcı, veritabanı, saat
 
 Kaynak: Tuğçe'nin iş aktarım belgesindeki sıra ve kendi aracının kaydı (01.12.2026; kod okunarak, çalıştırılmadan). Sıra onunkiyle
 aynıdır: tasarım kodu → onay hiyerarşisi → VKN (portal firma bilgisini getirir; beklenir) → adres → şehir → fatura tipi → fatura
-tarihi → senaryo → seri → döviz → iade edilen fatura (tabloya satır) → her kalem için satır.
+tarihi → senaryo → seri → döviz → iade edilen fatura (tabloya satır) → senaryo yeniden (gerekirse) → her kalem için satır → senaryonun
+son denetimi (yalnız okunur).
 
 🔴 İlk gerçek deneme (Tuğçe, 07.12.2026 — T-222; portalı Parity'yi yazan yine görmedi, Tuğçe'nin ekran görüntülerinden): form büyük
 ölçüde doldu (alıcı, kur, satır, 351) ama dört şey eksik kaldı; düzeltmeleri bu dosyada:
@@ -15,6 +16,11 @@ tarihi → senaryo → seri → döviz → iade edilen fatura (tabloya satır) �
   bir satırda aynı sütuna iki adım yazamaz (doldurucu.py — `kolon_kullanildi`).
 - "İadeye konu olan fatura" bir tabloymuş ("Satır Ekle"); tarih ve numara alanları görünür değilken yazılmış sayıldı, tablo boş kaldı
   → üç düzen de tanınır (iade_satiri.js) ve görünmeyen alana yazılmaz (yardimci.js — `alan_gorunmuyor`).
+🔴 İkinci gerçek deneme (Tuğçe, 13.12.2026 — T-224; toplu kesim): iade tablosunun "Satır Ekle"si tablonun İÇİNDE değildi; sayfada aynı
+yazılı dört düğme olduğu için Parity basmadı, tur durdu → düğme önce kalıcı kimliğiyle, sonra tablonun BÖLÜMÜNDE aranır
+(`IADE_SATIR_DUGMESI`). Tuğçe ayrıca "senaryo hep Temel Fatura olmalı, kendiliğinden" dedi; kendi aracı (13.12) senaryoyu iade
+tablosundan sonra yeniden seçiyor — portal onu sonradan değiştiriyor olabilir → senaryo iade satırından sonra yalnız gerekirse yeniden
+seçilir (`senaryoTekrar`) ve formun EN SONUNDA yalnız okunarak denetlenir (`senaryoSon`; tutmazsa toplu kesim "Kaydet"e basmaz).
 
 Alanı bulma kuralı (yardimci.js `coz`): seçenekler sırayla denenir, TAM BİR alan veren ilk seçenek kazanır.
 - Kalıcı kimliği bilinen alan kimliğiyle bulunur (txtVKN, nmbDOVIZKURU … — Tuğçe'nin kaydından; portalın kendi verdiği adlar).
@@ -46,6 +52,14 @@ SATIR_DUGMESI = [{"tur": "dugme", "etiket": "^(satir ekle|yeni satir)$", "icinde
                  {"tur": "dugme", "simge": "add|ekle|plus|new", "icinde": True, "zayif": True}]
 IADE_NO, IADE_TARIH = "txtiadeFaturaid", "dfIadeFaturaIssueDate"  # portalın kalıcı kimlikleri: formdaki alan ya da tablonun düzenleyicisi
 IADE_IZGARA = [{"basliklar": ["^fatura no$", "kagit fatura"]}, {"basliklar": ["^fatura no$", "tarih"]}]  # "iadeye konu olan fatura" tablosu
+# İade tablosunun "Satır Ekle"si (T-224): 13.12.2026'da tablonun İÇİNDE bulunamadı (sayfada aynı yazılı dört düğme). Önce kalıcı kimliği —
+# Tuğçe'nin kendi aracının 13.12 sürümünden; Parity'yi yazan portalda GÖRMEDİ: yoksa ya da görünmüyorsa atlanır —, sonra tablonun
+# BÖLÜMÜNDEKİ (tablodan dışa doğru ilk katta TEK) düğme, sonra eskiler. Yalnız iade tablosu için: mal / hizmet satırı kendi düğmesiyle.
+IADE_SATIR_DUGMESI = [{"id": "btnAddIadeFatura", "gorunur": True},
+                      {"tur": "dugme", "etiket": "^(satir ekle|yeni satir)$", "bolum": True}] + SATIR_DUGMESI
+# Senaryo listesi (iade faturasında hep Temel Fatura — Tuğçe 13.12.2026); senaryo üç adımda aynı yoldan bulunur
+_SENARYO_BUL = [{"tur": "combo", "etiket": "^senaryo"}, {"tur": "combo", "icerik": ["temel ?fatura", "ticari ?fatura"]}]
+_SENARYO_ARA = [{"nerede": "gorunen", "duzen": "^temel ?fatura$"}, {"nerede": "deger", "duzen": "^temel ?fatura$"}]
 _PARA_ADLARI = {"USD": "abd dolari|amerikan dolari|dolar", "EUR": "euro|avro", "GBP": "ingiliz sterlini|sterlin", "CHF": "isvicre frangi",
                 "TRY": "turk lirasi.*"}
 _HARF = str.maketrans({"İ": "i", "I": "i", "ı": "i", "Ş": "s", "ş": "s", "Ğ": "g", "ğ": "g", "Ü": "u", "ü": "u", "Ö": "o", "ö": "o",
@@ -69,7 +83,8 @@ def tam(metin: str) -> str:
 @dataclass(frozen=True)
 class Adim:
     """Bir adım. `kod` ekrandaki adıdır (sözlük anahtarı); `olcut` geri okunan değerin nasıl karşılaştırılacağını söyler:
-    metin · sayi · tarih · gorunen (seçilen seçeneğin yazısı) · onek · kod (kodla seçildi mi) · bos · bir (listede tam bir kez) · try · yok."""
+    metin · sayi · tarih · gorunen (seçilen seçeneğin yazısı) · onek · kod (kodla seçildi mi) · bos · bir (listede tam bir kez) · try ·
+    desen (yalnız okunan alanın yazısı ya da değeri `arg["desen"]`e uyuyor mu) · yok."""
 
     kod: str
     komut: str
@@ -126,9 +141,7 @@ def _baslik(form: dict[str, Any], bugun: date) -> list[Adim]:
         Adim("faturaTarihi", "yaz", {"bul": [{"id": "dfIssueDate"}, {"id": "dfFaturaTarihi"}, {"tur": "tarih", "etiket": "^fatura tarihi$"},
                                             {"tur": "tarih", "etiket": "^(duzenleme tarihi|tarih)$"}],
                                     "tur": "tarih", "deger": bugun.isoformat()}, beklenen=bugun.isoformat(), olcut="tarih"),
-        _sec("senaryo", [{"tur": "combo", "etiket": "^senaryo"}, {"tur": "combo", "icerik": ["temel ?fatura", "ticari ?fatura"]}],
-             [{"nerede": "gorunen", "duzen": "^temel ?fatura$"}, {"nerede": "deger", "duzen": "^temel ?fatura$"}], "Temel Fatura", "fatura",
-             sakin=True),
+        _sec("senaryo", _SENARYO_BUL, _SENARYO_ARA, "Temel Fatura", "fatura", sakin=True),
     ]
     seri = _kacis(kat(form["seri"]))
     # Etiket gerçek portalda "Ft. Seri Kodu"; seçenek "<seri> - <yıl> - <sıradaki no> (<tarih>)" biçiminde (07.12.2026 ekran görüntüsü)
@@ -159,18 +172,28 @@ def _doviz(form: dict[str, Any]) -> list[Adim]:
 def _iade(form: dict[str, Any]) -> list[Adim]:
     """İade edilen asıl fatura (tarih + numara). Portalın bu bölümü üç düzende olabilir (iade_satiri.js: alan · satir · pencere);
     `iadeBolumu` hangisi olduğunu bulur, sonraki üç adım ona göre çalışır (doldurucu.py satırın kaydını taşır). Sonuç her düzende aynı
-    yoldan doğrulanır: numara, sayfadaki bir tablonun kayıtlarına TAM BİR kez girmiş olmalı."""
+    yoldan doğrulanır: numara, sayfadaki bir tablonun kayıtlarına TAM BİR kez girmiş olmalı.
+    Satırdan sonra senaryo YALNIZ GEREKİRSE yeniden seçilir (`senaryoTekrar` — portal onu iade satırıyla değiştirmiş olabilir; T-224) ve
+    numara listesi ONDAN SONRA denetlenir: senaryonun yeniden seçilmesi iade satırını silmişse bu görülür."""
     ortak = {"izgara": IADE_IZGARA, "form": FORM_KIMLIGI}
     tarih, no = form["asilFaturaTarihi"], form["asilFaturaNo"]
     return [
-        Adim("iadeBolumu", "iade_ac", {"alan": IADE_NO, "dugme": SATIR_DUGMESI, **ortak}, grup="iade"),
+        Adim("iadeBolumu", "iade_ac", {"alan": IADE_NO, "dugme": IADE_SATIR_DUGMESI, **ortak}, grup="iade"),
         Adim("asilFaturaTarihi", "iade_yaz", {"bul": [{"id": IADE_TARIH}], "kolon": [{"baslik": "tarih"}], "tur": "tarih", "deger": tarih, **ortak},
              beklenen=tarih, olcut="tarih", grup="iade", atla="" if tarih else "asilda_yok"),
         Adim("asilFaturaNo", "iade_yaz", {"bul": [{"id": IADE_NO}], "kolon": [{"baslik": "^fatura no$"}], "tur": "metin", "deger": no, **ortak},
              beklenen=no, olcut="metin", grup="iade", atla="" if no else "asilda_yok"),
         Adim("iadeEkle", "iade_ekle", {"alan": IADE_NO, **ortak}, grup="iade", sakin=True),
+        Adim("senaryoTekrar", "sec_gerekirse", {"bul": _SENARYO_BUL, "ara": _SENARYO_ARA, "sorgular": []}, beklenen="Temel Fatura",
+             olcut="gorunen", grup="iade", sakin=True),
         Adim("iadeListesi", "depoda_ara", {"deger": no}, beklenen=no, olcut="bir", grup="iade"),
     ]
+
+
+def senaryo_son() -> Adim:
+    """Formun SON adımı (T-224): senaryo hâlâ Temel Fatura mı — yalnız okunur, seçilmez (satırlar yazıldıktan sonra seçim yapmak
+    satırlara dokunabilir). Tutmazsa adım "uyuşmuyor" olur; toplu kesim yalnız bütün adımları doğrulanan formda "Kaydet"e basar."""
+    return Adim("senaryoSon", "oku", {"bul": _SENARYO_BUL, "desen": "^temel ?fatura$"}, beklenen="Temel Fatura", olcut="desen")
 
 
 def _hucre(kod: str, satir: int, kolon: list[dict[str, Any]], tur: str, deger: str, olcut: str, **ek: Any) -> Adim:
@@ -226,8 +249,8 @@ def sayi_yaz(metin: object) -> str:
 
 
 def adimlar(form: dict[str, Any], bugun: date) -> list[Adim]:
-    """Formun bütün adımları, sırasıyla: başlık, döviz, iade edilen fatura, sonra her kalem için satır."""
+    """Formun bütün adımları, sırasıyla: başlık, döviz, iade edilen fatura, her kalem için satır, en sonda senaryonun son denetimi."""
     liste = _baslik(form, bugun)
     for no, satir in enumerate(form["satirlar"], start=1):
         liste += _satir(no, satir)
-    return liste
+    return liste + [senaryo_son()]

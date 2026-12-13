@@ -37,7 +37,7 @@ from .tarif import Adim, kat
 EN_UZUN_SURE = 240.0  # bir formun doldurulması en çok bu kadar sürer (saniye); aşılırsa durur
 _SALT_OKUR = ("oku", "depoda_ara")
 _AYRINTI = ("denenen", "sayi", "ornek", "etiket", "baslik", "sira", "secenek", "kademe", "mesaj", "dugme", "hassasiyet", "gecersiz",
-            "metin", "kapali", "yer", "yol", "eklendi")  # tanılamaya giren alanlar: yapı ve neden; YAZILAN / OKUNAN değer girmez
+            "metin", "kapali", "yer", "yol", "eklendi", "dokunulmadi")  # tanılamaya giren alanlar: yapı ve neden; YAZILAN / OKUNAN değer girmez
 _IADE_KOMUTLARI = ("iade_yaz", "iade_ekle")  # iade edilen fatura satırının kaydını (varsa) alan komutlar
 _IADE_SATIRI = -1  # `kullanilan` sütun kümesinde iade satırının anahtarı (mal / hizmet satırları 1, 2, …)
 _SECENEK_NEDENLERI = ("secenek_yok", "secenek_belirsiz")
@@ -153,6 +153,10 @@ def karar(adim: Adim, c: dict[str, Any]) -> tuple[str, str, str]:
         metin = kat(f"{okunan} {c.get('ham', '')}")
         durum, neden = ("tamam", "") if _TRY.search(metin) else (("kontrol", "bos") if not metin else ("uyusmuyor", ""))
         gosterilen = str(c.get("ham") or okunan)
+    elif olcut == "desen":  # yalnız okunan alan (T-224 senaryonun son denetimi): ekranda yazan ya da saklanan değer desene uyuyor mu
+        desen = str(adim.arg.get("desen") or "^$")
+        uyar = any(re.search(desen, kat(m)) for m in (c.get("ham"), okunan) if str(m or "").strip())
+        durum, gosterilen = ("tamam" if uyar else "uyusmuyor"), str(c.get("ham") or okunan)
     if durum == "tamam" and c.get("gecersiz"):
         durum, neden = "uyusmuyor", "gecersiz"
     if durum == "uyusmuyor" and c.get("kapali") and not neden:  # alan portalda kilitli: yazılamadı ve değeri isteneni tutmuyor

@@ -11,6 +11,10 @@
 // kayıtlarına TAM BİR kez girmiş olmalı. Tahmin yok: düzen tanınamazsa adım `iade_acilmadi` ile durur, insan elle ekler.
 // 🔴 Küçük pencerenin onay düğmesi "Kaydet" adını taşıyabilir. Faturayı kaydeden "Kaydet" ile karışmaması için o ad YALNIZ fatura
 //    formunu (a.form — VKN alanı) İÇERMEYEN bir pencerenin içinde aranır; form sayfasındaki hiçbir "Kaydet"e bu dosya dokunmaz.
+// 🔴 İkinci gerçek deneme (Tuğçe, 13.12.2026 — T-224): tablonun "Satır Ekle"si tablonun İÇİNDE değildi; sayfada aynı yazılı dört düğme
+//    olduğu için Parity hiçbirine basmadı (doğru: tahmin yok). Düğme artık önce kalıcı kimliğiyle, sonra tablonun BÖLÜMÜNDE aranır
+//    (tarif.py `IADE_SATIR_DUGMESI`, yardimci.js `coz` → `bolum`). Aynı gün: iade faturasının senaryosu hep "Temel Fatura" olmalı —
+//    portal onu sonradan değiştirebiliyor; tarif onu iade satırından sonra yeniden denetler (`sec_gerekirse`, aşağıda).
 
 function gorunenAlan(kimlik) {
   var f = E.getCmp(kimlik);
@@ -35,7 +39,7 @@ KOMUT.iade_ac = async function (a) {
   ac(grid);
   var b = coz(a.dugme, grid); if (!b.c) return dugmeYok(b);
   if (b.c.disabled) return hata('dugme_kapali', { etiket: kisa(etiketi(b.c)) });
-  var depo = grid.getStore(), once = depo.data.items.map(function (r) { return r.id; }), bilgi = { dugme: kisa(etiketi(b.c)), zayif: !!b.zayif };
+  var depo = grid.getStore(), once = depo.data.items.map(function (r) { return r.id; }), bilgi = { dugme: kisa(etiketi(b.c)), zayif: !!b.zayif, secenek: b.secenek };
   try { if (grid.stopEditing) grid.stopEditing(); } catch (e) { /* açık düzenleme yoktu */ }
   tikla(b.c);
   var bitis = Date.now() + (a.sure || 8000);
@@ -80,4 +84,18 @@ KOMUT.iade_ekle = async function (a) {
   if (!depo) await bekle(400);
   await sakin(a.sure);
   return { tamam: true, yol: kucuk ? 'pencere' : 'alan', etiket: kisa(etiketi(b.c)), eklendi: eklendi };
+};
+
+// Listeden seçimi YALNIZ GEREKİRSE yapar (T-224; iade faturasının senaryosu): istenen kayıt zaten seçiliyse dokunmaz — portalın
+// "seçildi" işi (bölümleri yenileme gibi) boş yere yeniden çalışmasın, az önce eklenen iade satırı gitmesin. Değilse `sec` ile seçer.
+// Cevap `sec`inkiyle aynı biçimdedir (doğrulama aynı yoldan; doldurucu.py); dokunulmadıysa `dokunulmadi: true` (tanılamaya girer).
+KOMUT.sec_gerekirse = async function (a) {
+  var b = coz(a.bul); if (!b.c) return bulunamadi(b);
+  var c = b.c, u = uyari(c); if (u) return hata('pencere', u);
+  var s = kayitBul(c, a.ara || []);
+  if (s.kayit && c.getValue && String(c.getValue()) === secilenDeger(c, s.kayit)) {
+    return Object.assign({ tamam: true, zayif: !!b.zayif, kademe: s.kademe, gorunen: kisa(gorunenMetin(c, s.kayit), 120), secilen: secilenDeger(c, s.kayit),
+      dokunulmadi: true }, alanDurumu(c));
+  }
+  return KOMUT.sec(a);
 };

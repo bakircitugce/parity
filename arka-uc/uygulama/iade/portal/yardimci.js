@@ -57,7 +57,7 @@ function gorunenMetin(c, r) { return r.data[c.displayField || c.valueField]; }
 // Bir arama ölçütüne uyan bileşenler. Ölçüt: id | tur + etiket (desen) + icerik (listesinde bulunması gereken desenler) + simge.
 // `kap` verilirse yalnız onun sayfadaki alanının içindekiler. Görünen aday varsa yalnız görünenler sayılır (kapalı sekmedeki eş elenir).
 function eslesenler(s, kap) {
-  if (s.id) { var tek = E.getCmp(s.id); return tek ? [tek] : []; }
+  if (s.id) { var tek = E.getCmp(s.id); return tek && !(s.gorunur && !(tek.rendered && gorunur(dom(tek)))) ? [tek] : []; }  // gorunur: görünmüyorsa yok say
   var liste = hepsi().filter(function (c) {
     if (kap && !(dom(kap) && dom(c) && dom(kap).contains(dom(c)))) return false;
     if (s.tur && !turMu(c, s.tur)) return false;
@@ -74,14 +74,15 @@ function eslesenler(s, kap) {
 }
 
 // Seçenekleri sırayla dener; TAM BİR bileşen veren ilk seçenek kazanır. `yakin`: o kimlikli alanın en yakın üst kabından başlayıp
-// dışa doğru arar (aynı bölümdeki düğme). `icinde`: yalnız verilen kabın (tablonun) içinde. `kacinci`: birden çok aday varsa sayfadaki
-// sırayla n'inci (zayıf kanıt — Parity bunu "kontrol edin" diye işaretler). Hangi seçeneğin kaç aday verdiği de döner (tanılama için).
+// dışa doğru arar (aynı bölümdeki düğme). `icinde`: yalnız verilen kabın (tablonun) içinde. `bolum`: verilen kabın kendisinden başlayıp
+// dışa doğru — aday bulunan İLK katta tek aday varsa o (tablonun bölümündeki düğme; 13.12.2026: iade tablosunun "Satır Ekle"si tablonun
+// dışındaydı). `kacinci`: birden çok aday varsa sayfadaki sırayla n'inci (zayıf kanıt — "kontrol edin"). Kaç aday çıktığı da döner (tanılama).
 function coz(secenekler, icKap) {
   var denenen = [];
   for (var i = 0; i < (secenekler || []).length; i++) {
     var s = secenekler[i], e;
-    if (s.yakin) {
-      var kap = E.getCmp(s.yakin); kap = kap && kap.ownerCt; e = [];
+    if (s.yakin || s.bolum) {
+      var kap = s.bolum ? icKap : E.getCmp(s.yakin); kap = s.bolum ? kap : kap && kap.ownerCt; e = [];
       while (kap && !e.length) { e = eslesenler(s, kap); kap = kap.ownerCt; }
     } else { e = eslesenler(s, s.icinde ? icKap : null); }
     denenen.push({ secenek: i, sayi: e.length });
