@@ -51,6 +51,38 @@ def fill_required(frame, selector, value, log, description):
     log(f"{description}: {value}")
 
 
+def fill_original_invoice_table(page, frame, original_date, original_no, log):
+    """İadeye konu faturayı gpIadeFatura tablosuna satır ekleyerek doldurur."""
+    add_button = frame.locator("#btnAddIadeFatura").first
+    add_button.wait_for(state="visible", timeout=10000)
+    add_button.click(timeout=10000)
+    page.wait_for_timeout(500)
+
+    grid = frame.locator("#gpIadeFatura").first
+    grid.wait_for(state="visible", timeout=10000)
+    row = grid.locator(".x-grid3-row").last
+    row.wait_for(state="visible", timeout=10000)
+
+    date_cell = row.locator(".x-grid3-td-IssueDate, [class*='IssueDate']").last
+    no_cell = row.locator(".x-grid3-td-ID, [class*='x-grid3-td-ID']").last
+
+    date_cell.dblclick(timeout=5000)
+    page.wait_for_timeout(300)
+    date_editor = frame.locator(".x-grid-editor:visible input, .x-editor:visible input").last
+    date_editor.fill(original_date)
+    date_editor.press("Tab")
+    page.wait_for_timeout(300)
+
+    no_cell.dblclick(timeout=5000)
+    page.wait_for_timeout(300)
+    no_editor = frame.locator(".x-grid-editor:visible input, .x-editor:visible input").last
+    no_editor.fill(original_no)
+    no_editor.press("Tab")
+    page.wait_for_timeout(500)
+
+    log(f"İadeye konu fatura satırı: {original_no} - {original_date}")
+
+
 def set_invoice_date(page, frame, log):
     today = datetime.now().strftime("%d.%m.%Y")
     try:
@@ -405,11 +437,6 @@ def fill_invoice_form(page, data, log):
 
     set_currency(page, frame, data, log)
 
-    try:
-        frame.locator("#ext-gen847").click()
-    except Exception as error:
-        log(f"İadeye konu fatura bölümü açılırken sorun oluştu: {error}", "warn")
-
     original_date = str(data["original_invoice_date"]).strip()
     original_no = str(data["original_invoice_no"]).strip()
     if not original_date:
@@ -417,27 +444,20 @@ def fill_invoice_form(page, data, log):
     if not original_no:
         raise RuntimeError("Orijinal fatura numarası bulunamadı.")
 
-    fill_any(frame, ["#dfIadeFaturaIssueDate"], original_date, log, "Orijinal fatura tarihi")
-    date_field = frame.locator("#dfIadeFaturaIssueDate").first
-    date_field.press("Tab")
-    fill_any(frame, ["#txtiadeFaturaid"], original_no, log, "Orijinal fatura no")
-    no_field = frame.locator("#txtiadeFaturaid").first
-    no_field.press("Tab")
-    page.wait_for_timeout(300)
+    fill_original_invoice_table(page, frame, original_date, original_no, log)
 
     try:
-        date_value = date_field.input_value(timeout=3000).strip()
-        no_value = no_field.input_value(timeout=3000).strip()
-    except Exception as error:
-        raise RuntimeError(f"Orijinal fatura alanları doğrulanamadı: {error}")
-    if no_value.upper() != original_no.upper():
-        raise RuntimeError(
-            f"Orijinal fatura numarası doğrulanamadı: beklenen '{original_no}', "
-            f"alan '{no_value}' gösteriyor."
+        scenario = _find_combo_field(
+            frame,
+            re.compile(r"^\s*Senaryo\s*:?\s*$", re.IGNORECASE),
+            "#ext-gen673",
+            "Senaryo",
         )
-    if not date_value:
-        raise RuntimeError("Orijinal fatura tarihi alanı boş kaldı.")
-    log(f"Orijinal fatura doğrulandı: {original_no} - {original_date}")
+        scenario.click(timeout=30000)
+        pick_list_item(page, frame, ["Temel Fatura"], "Senaryo", log=log)
+        log("Senaryo yeniden doğrulandı: Temel Fatura")
+    except Exception as error:
+        raise RuntimeError(f"Temel Fatura son doğrulaması yapılamadı: {error}")
 
     try:
         frame.locator("#ext-gen838").click()

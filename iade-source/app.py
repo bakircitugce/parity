@@ -282,8 +282,8 @@ app.mount("/", StaticFiles(directory=BASE / "static", html=True), name="static")
 if __name__ == "__main__":
     url = f"http://{HOST}:{PORT}"
     print("=" * 60)
-    print(" ISIS İade Faturası arayüzü:", url)
-    print(" Kapatmak için bu pencerede Ctrl+C")
+    print(" ISIS iade faturasi arayuzu:", url)
+    print(" Kapatmak icin bu pencerede Ctrl+C")
     print("=" * 60)
     threading.Timer(1.2, lambda: webbrowser.open(url)).start()
     uvicorn.run(app, host=HOST, port=PORT, log_level="warning")

@@ -37,7 +37,11 @@ KOMUT.iade_ac = async function (a) {
   var g = izgaraBul(a.izgara, true); if (!g.c) return izgaraYok(g);
   var grid = g.c, u = uyari(grid); if (u) return hata('pencere', u);
   ac(grid);
-  var b = coz(a.dugme, grid); if (!b.c) return dugmeYok(b);
+  var dogrudan = E.getCmp('btnAddIadeFatura');
+  var b = dogrudan && !dogrudan.disabled && dogrudan.rendered && gorunur(dom(dogrudan))
+    ? { c: dogrudan, secenek: -1, zayif: false, denenen: [] }
+    : coz(a.dugme, grid);
+  if (!b.c) return dugmeYok(b);
   if (b.c.disabled) return hata('dugme_kapali', { etiket: kisa(etiketi(b.c)) });
   var depo = grid.getStore(), once = depo.data.items.map(function (r) { return r.id; }), bilgi = { dugme: kisa(etiketi(b.c)), zayif: !!b.zayif };
   try { if (grid.stopEditing) grid.stopEditing(); } catch (e) { /* açık düzenleme yoktu */ }
