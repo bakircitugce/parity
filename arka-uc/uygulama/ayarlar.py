@@ -115,6 +115,11 @@ class Ayarlar:
     iade_portal_adresi: str = ""
     iade_portal_tarayici: str = ""
     iade_portal_profili: str = ""
+    # T-223 iade — toplu kesim (Tuğçe 07.12.2026: "Hazır olan faturaları toplu şekilde kestirebilir miyiz?"; Mehmet 07.12.2026 17:41
+    # "evet": toplu kesimde "Kaydet"e Parity basar — yalnız TASLAK; "Kaydet ve Gönder"e basılmaz, gönderme insanda). Hazır kalemler art
+    # arda doldurulur; yalnız BÜTÜN adımları doğrulanan formda "Kaydet"e basılır; portalın mesajı tanınmazsa durulur ve insana sorulur.
+    # KAPALI başlar (AGENTS kural 8); IADE_MODULU ve IADE_PORTAL da açık olmalı. Kapalıyken uçlar 404, oturum gövdesinde alan yok.
+    iade_toplu: bool = False
     # T-135 sabah tek tuş: "Mutabakata başla" — günün banka e-postaları posta kaynağından (Outlook ya da klasör) çekilir, gün klasörüne
     # (ggaayyyy/EKSTRELER) kaydedilir, güne yüklenir ve karşılaştırılır (sabah/ paketi). Yeni özellik KAPALI başlar (AGENTS kural 8):
     # kapalıyken uç yok (404), oturum gövdesi bugünküyle birebir aynı, ekranda düğme yok. Kesin bilinmeyen her şey ayardır; Tuğçe'nin
@@ -252,5 +257,6 @@ def ayarlari_oku(ortam: Mapping[str, str] | None = None) -> Ayarlar:
         iade_portal_adresi=kaynak.get("IADE_PORTAL_ADRESI", "").strip()[:300],
         iade_portal_tarayici=kaynak.get("IADE_PORTAL_TARAYICI", "").strip()[:400],
         iade_portal_profili=kaynak.get("IADE_PORTAL_PROFILI", "").strip()[:400],
+        iade_toplu=_evet_hayir(kaynak, "IADE_TOPLU", False),
         **_sabah_ayarlari(kaynak),  # type: ignore[arg-type]
     )

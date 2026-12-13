@@ -285,7 +285,7 @@ KOMUT.tikla = function (a) {
 function parityCalistir(komut, arg) {
   var is = KOMUT[komut];
   if (!is) return hata('komut_yok', { komut: komut });
-  if (['yokla', 'ana_dugme', 'ana_harita'].indexOf(komut) < 0 && (!E || !E.ComponentMgr || !E.getCmp)) return hata('ext_yok');
+  if (['yokla', 'ana_dugme', 'ana_harita', 'sekme_kapat'].indexOf(komut) < 0 && (!E || !E.ComponentMgr || !E.getCmp)) return hata('ext_yok');
   var yakala = function (e) { return hata('betik_hatasi', { mesaj: kisa(e && e.message ? e.message : e, 300) }); };
   try { return Promise.resolve(is(arg || {})).catch(yakala); } catch (e) { return yakala(e); }
 }

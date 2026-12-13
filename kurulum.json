@@ -21,6 +21,7 @@
   "iade_onay_hiyerarsisi": "PHILSA_MANUEL",
   "iade_portal": true,
   "iade_portal_adresi": "https://portal-isis.fitbulut.com/Login.aspx",
+  "iade_toplu": true,
   "eksik_ekstre_taslagi": true,
   "fotograf_zorunlu": true,
   "klasor_secici": true,

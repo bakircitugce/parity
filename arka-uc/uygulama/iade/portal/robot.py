@@ -5,7 +5,8 @@ olarak yürütülmesi, canlı ilerleme ve tanılama dosyası. Süreç içi tek n
 Sınırlar (Mehmet 06.12.2026: "Parity kendisi otomatik kesmesi gerekiyor"; ilk sürümün kuralı — docs/kararlar.md):
 - Portala GİRİŞİ insan yapar (şifre, doğrulama resmi). Parity şifre görmez, saklamaz, giriş sayfasına yazmaz.
 - Parity yalnız portalın adresindeki (ayar IADE_PORTAL_ADRESI) sekmeyle konuşur; başka sitedeki sekmeye dokunmaz.
-- Parity "Kaydet"e BASMAZ, "Kaydet ve Gönder"e hiç basmaz: formu doldurur, sonucu adım adım gösterir; kaydı insan yapar.
+- Bu dosya "Kaydet"e BASMAZ: formu doldurur, sonucu adım adım gösterir. Toplu kesimde (T-223, ayar IADE_TOPLU) taslağı kaydetmek
+  kayit_isi.py'nin işidir (`self.kayit`); "Kaydet ve Gönder"e hiçbir yerde basılmaz.
 - Parity'nin sunucusu internete çıkmaz: konuştuğu tek şey bu bilgisayardaki tarayıcının yerel kapısıdır (cdp.py).
 
 Form açık değilse ana sayfadaki "Fatura Oluştur"a bir kez basılır ve form beklenir (şirket sorusu çıkarsa insan cevaplar).
@@ -24,20 +25,14 @@ from urllib.parse import urlsplit
 from . import doldurucu, tarif
 from . import tani as tanilama
 from .cdp import CdpHatasi
+from .form_arama import PortalHatasi, ana_harita, bos_mu, formlar, sayfayi_sec
+from .kayit_isi import KayitIsi
 from .sayfa import Cerceve, Sayfa
 from .tarayici import Tarayici, ayni_site, profil_klasoru, tarayici_bul
 from .yurutucu import FormYurutucu
 
 FORM_BEKLEME = 120.0  # "Fatura Oluştur"dan sonra formun açılması için (şirket sorusunu insan cevaplar)
-
-
-class PortalHatasi(Exception):
-    """Doldurma başlayamadı: kod (ayar_eksik · tarayici_yok · acilamadi · tarayici_kapali · sekme_yok · sayfa_cevapsiz · form_yok · form_dolu · form_birden_cok · mesgul)."""
-
-    def __init__(self, kod: str, mesaj: str = "") -> None:
-        super().__init__(mesaj or kod)
-        self.kod = kod
-        self.mesaj = mesaj or kod
+EN_COK_DOLU_FORM = 6  # bu kadar dolu form açıkken yenisi açtırılmaz (toplu kesimde kapanmayan sekmeler tarayıcıyı boğmasın)
 
 
 class Robot:
@@ -49,6 +44,8 @@ class Robot:
         self._is: dict[str, Any] | None = None
         self._tani: dict[str, Any] | None = None
         self._tarayici: Tarayici | None = None
+        self._son_form: tuple[str, Cerceve] | None = None  # son doldurulan form: sekmenin bağlantı adresi ve çerçevesi
+        self.kayit = KayitIsi(self)  # T-223 toplu kesim: taslağı kaydetme
 
     # ── tarayıcı ──
     def eksik(self) -> str:
@@ -93,63 +90,6 @@ class Robot:
             raise PortalHatasi("acilamadi", hata.mesaj) from None
 
     # ── form ──
-    def _formlar(self, sayfa: Sayfa) -> list[Cerceve]:
-        """Fatura formunun açık olduğu bütün çerçeveler (öndeki ve arkada kalan sekmeler)."""
-        adaylar = []
-        for c in sayfa.cerceveler():
-            try:
-                if sayfa.calistir(c.ortam, "yokla", {"kimlik": tarif.FORM_KIMLIGI}, 8.0).get("form"):
-                    adaylar.append(c)
-            except CdpHatasi as hata:
-                if hata.kod == "tarayici_uyarisi":
-                    raise
-        return adaylar
-
-    @staticmethod
-    def _bos_mu(sayfa: Sayfa, cerceve: Cerceve) -> bool:
-        """Form boş mu: dolu forma (kaydedilmiş ya da yarım kalmış) ikinci kez yazılmaz."""
-        durum = sayfa.calistir(cerceve.ortam, "durum", {"bosOlmali": list(tarif.BOS_OLMALI), "izgara": tarif.IZGARA, "form": tarif.FORM_KIMLIGI}, 8.0)
-        return bool(durum.get("tamam")) and not durum.get("dolu") and not int(durum.get("satir") or 0)
-
-    @staticmethod
-    def _ana_harita(sayfa: Sayfa, ana: Cerceve | None) -> dict[str, Any]:
-        if ana is None:
-            return {}
-        try:
-            return dict(sayfa.calistir(ana.ortam, "ana_harita", {"duzen": tarif.ANA_DUGME}, 8.0).get("harita") or {})
-        except CdpHatasi:
-            return {}
-
-    def _sayfayi_sec(self, adaylar: list[dict[str, Any]]) -> Sayfa:
-        """Portalın sitesindeki sekmelerden çalışılacak olanı. Tek sekme varsa o; birden çoksa (portal girişten sonra uygulamayı yeni
-        pencerede açabilir; giriş sayfası arkada kalır) en uygun olan: boş form açık > form açık > "Fatura Oluştur" görünüyor > hiçbiri."""
-        if not adaylar:
-            raise PortalHatasi("sekme_yok")
-        if len(adaylar) == 1:
-            return Sayfa(str(adaylar[0]["webSocketDebuggerUrl"]))
-        secilen, en_iyi, son_hata = None, -1, None
-        for aday in adaylar:
-            try:
-                sayfa = Sayfa(str(aday["webSocketDebuggerUrl"]), 5.0)
-            except CdpHatasi as hata:
-                son_hata = hata
-                continue
-            try:
-                formlar = self._formlar(sayfa)
-                ana = next((c for c in sayfa.cerceveler() if not c.ust), None)
-                puan = 3 if any(self._bos_mu(sayfa, c) for c in formlar) else 2 if formlar else 1 if self._ana_harita(sayfa, ana).get("dugme") else 0
-            except CdpHatasi:
-                puan = -1
-            if puan > en_iyi:
-                if secilen is not None:
-                    secilen.kapat()
-                secilen, en_iyi = sayfa, puan
-            else:
-                sayfa.kapat()
-        if secilen is None:
-            raise son_hata or PortalHatasi("sayfa_cevapsiz")
-        return secilen
-
     @staticmethod
     def _dugmeye_bas(sayfa: Sayfa) -> bool:
         """Ana sayfadaki "Fatura Oluştur"a basar; düğme (henüz) yoksa ya da sayfa o an yenileniyorsa False — çağıran yeniden dener.
@@ -165,16 +105,18 @@ class Robot:
     def _formu_bul(self, sayfa: Sayfa) -> Cerceve:
         """Doldurulacak BOŞ formun çerçevesi. Açık boş form tekse o; yoksa ana sayfadaki "Fatura Oluştur"a bir kez basılır ve YENİ açılan
         form beklenir (şirket sorusu çıkarsa insan cevaplar). Birden çok boş form varsa ana sayfada görüneni; yine belirsizse durur."""
-        acik = self._formlar(sayfa)
-        boslar = [c for c in acik if self._bos_mu(sayfa, c)]
+        acik = formlar(sayfa)
+        boslar = [c for c in acik if bos_mu(sayfa, c)]
         ana = next((c for c in sayfa.cerceveler() if not c.ust), None)
         if len(boslar) > 1:
-            gorunen = {str(f.get("ad")) for f in self._ana_harita(sayfa, ana).get("cerceveler", []) if f.get("gorunur")}
+            gorunen = {str(f.get("ad")) for f in ana_harita(sayfa, ana).get("cerceveler", []) if f.get("gorunur")}
             boslar = [c for c in boslar if c.ad in gorunen] or boslar
         if len(boslar) == 1:
             return boslar[0]
         if len(boslar) > 1:
             raise PortalHatasi("form_birden_cok")
+        if len(acik) >= EN_COK_DOLU_FORM:
+            raise PortalHatasi("form_cok")
         eskiler = {c.kimlik for c in acik}
         bitis, dolu_var, basildi, deneme = time.monotonic() + self._form_bekleme, bool(acik), False, 0
         while time.monotonic() < bitis:
@@ -183,14 +125,14 @@ class Robot:
                 self._asama("form_bekleniyor" if basildi else "form_acilmali")
             deneme += 1
             time.sleep(0.5)
-            yeniler = [c for c in self._formlar(sayfa) if c.kimlik not in eskiler]
-            bos_yeniler = [c for c in yeniler if self._bos_mu(sayfa, c)]
-            if bos_yeniler:
-                return bos_yeniler[-1]
-            dolu_var = dolu_var or bool(yeniler)
+            simdi = formlar(sayfa)
+            boslar = [c for c in simdi if bos_mu(sayfa, c)]  # yeni açılan ya da portalın aynı çerçevede boşalttığı form
+            if boslar:
+                return next((c for c in reversed(boslar) if c.kimlik not in eskiler), boslar[-1])
+            dolu_var = dolu_var or any(c.kimlik not in eskiler for c in simdi)
         ana = next((c for c in sayfa_cerceveleri(sayfa) if not c.ust), None)
         kod = "form_dolu" if dolu_var else "form_yok"
-        self._tani = tanilama.doldurma(kod, None, None, sayfa_cerceveleri(sayfa), self._ana_harita(sayfa, ana))
+        self._tani = tanilama.doldurma(kod, None, None, sayfa_cerceveleri(sayfa), ana_harita(sayfa, ana))
         raise PortalHatasi(kod)
 
     # ── iş ──
@@ -211,7 +153,11 @@ class Robot:
         try:
             with self._durum_kilidi:
                 self._is = {"sirket": sirket_id, "referans": referans, "asama": "form_araniyor", "adimlar": [], "bitti": False, "sonuc": ""}
+            self.kayit.sifirla()
+            self._son_form = None
             sonuc = self._doldur(form, bugun)
+            if self._son_form is not None:
+                self.kayit.doldu(sirket_id, referans, *self._son_form, sonuc.sonuc)
             with self._durum_kilidi:
                 self._is.update(asama="bitti", bitti=True, sonuc=sonuc.sonuc)  # type: ignore[union-attr]
             return sonuc
@@ -229,7 +175,7 @@ class Robot:
             kapi = tarayici.kapi()
             if kapi is None:
                 raise PortalHatasi("tarayici_kapali")
-            sayfa = self._sayfayi_sec(self._portal_sayfalari(tarayici, kapi))
+            sayfa = sayfayi_sec(self._portal_sayfalari(tarayici, kapi))
         except CdpHatasi as hata:  # sekme cevap vermiyorsa (açık bir tarayıcı uyarısı sayfayı bekletiyor olabilir) ayrı söylenir
             raise PortalHatasi("sayfa_cevapsiz" if hata.kod == "zaman_asimi" else "tarayici_kapali", hata.mesaj) from None
         try:
@@ -238,6 +184,7 @@ class Robot:
             except CdpHatasi as hata:
                 raise PortalHatasi("sayfa_cevapsiz" if hata.kod in ("zaman_asimi", "tarayici_uyarisi") else "form_yok", hata.mesaj) from None
             self._asama("dolduruluyor")
+            self._son_form = (sayfa.adres, cerceve)
             yurutucu = FormYurutucu(sayfa, cerceve)
             sonuc = doldurucu.doldur(yurutucu, form, bugun, self._adim)
             # Sonuç "tamam" olsa da saklanır: formda tarifin hiç bilmediği bir alan olabilir (T-222: "Onay Hiyerarşileri" böyle çıktı)
@@ -275,7 +222,7 @@ class Robot:
             kapi = tarayici.kapi()
             if kapi is None:
                 return None
-            sayfa = self._sayfayi_sec(self._portal_sayfalari(tarayici, kapi))
+            sayfa = sayfayi_sec(self._portal_sayfalari(tarayici, kapi))
             try:
                 return tanilama.simdi(sayfa)
             finally:
@@ -288,6 +235,16 @@ class Robot:
     def tani(self) -> dict[str, Any] | None:
         """İndirilecek tanılama dosyası: son doldurma + sayfanın o anki yapısı (tani.py); ikisi de yoksa None."""
         return tanilama.dosya(self._tani, self._simdiki_yapi())
+
+    def kayit_asama(self, asama: str) -> None:
+        """Kaydetme işinin aşaması (kayit_isi.py): "kaydediliyor" sürerken, "bitti" bitince — ekran canlı cümleyi buradan yazar."""
+        with self._durum_kilidi:
+            if self._is is not None:
+                self._is.update(asama=asama, bitti=asama == "bitti")
+
+    def kayit_tanisi(self, bilgi: dict[str, Any]) -> None:
+        """Son "Kaydet" denemesinin sonucu tanılama dosyasına eklenir (kayit_isi.py çağırır)."""
+        self._tani = tanilama.kayit(self._tani, bilgi)
 
 
 def sayfa_cerceveleri(sayfa: Sayfa) -> list[Cerceve]:

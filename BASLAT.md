@@ -1,6 +1,6 @@
 # Parity — başlatma
 
-Sürüm: bkz. `surum.txt` (bu sürüm: `0.1.0-20261207.1833` — portalı doldurmada ilk denemenin düzeltmeleri; önceki sürümlerin her şeyi içinde).
+Sürüm: bkz. `surum.txt` (bu sürüm: `0.1.0-20261213.0227` — İade faturasında yeni: toplu kesim; önceki sürümlerin her şeyi içinde).
 
 ## İlk kez (bir kere)
 1. PyCharm → alttaki **Terminal** → şu iki satır (her birinden sonra Enter):
@@ -25,7 +25,24 @@ Sürüm: bkz. `surum.txt` (bu sürüm: `0.1.0-20261207.1833` — portalı doldur
 Program klasörünü elle değiştirmek `git pull`'u bozar. O zaman: Parity'yi kapatın → Terminal: `cd C:\Parity` → `ren uygulama uygulama_eski_20261120`
 (eski klasör silinmez, kenarda durur) → yukarıdaki `git clone` satırı → `C:\Parity\uygulama\Parity.cmd`. Verileriniz (`C:\Parity\veri`) yerinde kalır, şifreniz değişmez.
 
-## Bu sürümde yeni (7 Aralık 2026, akşam) — ilk denemenizin düzeltmeleri
+## Bu sürümde yeni (13 Aralık 2026) — toplu kesim
+- İade faturası sayfasında, **SAP kalemleri**nin üstünde **Toplu kesim** bölümü var. Parity hazır faturaları sırayla portala yazar ve her
+  birini **taslak olarak kaydeder** ("Kaydet"). **"Kaydet ve Gönder"e basmaz: göndermeyi portalda siz yaparsınız.**
+- Nasıl: **Portalı aç** → portala kendiniz girin → **Toplu kesimi başlat**.
+- **İlk faturada Parity durup size soracak:** portalın "Kaydet"ten sonra gösterdiği mesajı henüz tanımıyor. Sarı kutuda o mesaj yazar.
+  Portalda **Taslaklar**'a bakın: taslak kaydedildiyse kutudaki **"Bu mesajı bundan sonra 'kaydedildi' say"** işaretini koyup **Evet,
+  kaydedildi**'ye basın. Sonra **Toplu kesimi başlat**'a yeniden basın; sonraki faturalarda sormaz.
+- Parity bir faturada bir alanı doğrulayamazsa, portal bir soru ya da hata gösterirse **durur** ve ne olduğunu yazar. O faturaya
+  Ayrıntı'dan bakarsınız.
+- Durduğunda kutuda **Tanılama dosyasını indir** düğmesi çıkar: dosyayı indirip ekran görüntüsüyle birlikte iletin (içinde portal
+  sayfasının yapısı vardır; yazılan değerler yoktur).
+- Daha önce doldurduğunuz ama "Portalda kaydettim" demediğiniz faturalar toplu kesime **alınmaz** (elle kaydetmiş olabilirsiniz; aynı
+  fatura iki kez kesilmesin). Onlara Ayrıntı'dan tek tek bakın.
+- **Durdur** düğmesi o an kesilen fatura bitince durdurur.
+- "Elle bakılacak" faturaları onaylayıp toplu kesime katmak **bu sürümde yok**.
+- Bu sürümde veritabanı adımı var; açılışta kendiliğinden uygulanır.
+
+## Önceki sürümde yeni (7 Aralık 2026, akşam) — ilk denemenizin düzeltmeleri
 - Portalda **Onay Hiyerarşileri** ve **Ft. Seri Kodu** artık kendiliğinden seçilir.
 - Satırda **Mal/Hizmet** adına da IADE FATURASI yazılır (ilk sürümde yalnız kod sütununa yazılıyordu).
 - **İadeye Konu Olan Fatura Bilgileri** tablosuna asıl faturanın tarihi ve numarası satır olarak eklenir. İlk sürümde eklenmiyordu ama
@@ -39,7 +56,7 @@ Program klasörünü elle değiştirmek `git pull`'u bozar. O zaman: Parity'yi k
 - Parity yine **Kaydet**'e basmaz; toplu kesim bu sürümde yok.
 - Bu sürümde veritabanı adımı yok.
 
-## Önceki sürümde yeni (7 Aralık 2026, sabah)
+## Daha önce yeni (7 Aralık 2026, sabah)
 - **Portaldaki formu Parity doldurur.** İade faturası → durumu **Hazır** olan bir faturada **Ayrıntı** → sağda **Portalda doldur** bölümü:
   1. **Portalı aç** — portal ayrı bir tarayıcı penceresinde açılır. Girişi siz yaparsınız (şifre ve doğrulama resmi); Parity şifrenizi görmez.
   2. **Bu faturayı portalda doldur** — Parity "Fatura Oluştur"a basar (şirket sorarsa siz seçip Tamam deyin), sonra formu baştan sona yazar:

@@ -48,6 +48,12 @@ def doldurma(neden: str, adimlar: list[Any] | None, form: dict[str, Any] | None,
             "ana": ana, "cerceveler": cerceve_listesi(cerceveler)}
 
 
+def kayit(son: dict[str, Any] | None, bilgi: dict[str, Any]) -> dict[str, Any]:
+    """Son doldurmanın kaydına "Kaydet" denemesinin sonucunu ekler (T-223): sonuç, neden, portalın mesajının türü ve KALIBI (rakamlı
+    sözcükler # — kaydedici.mesaj_kalibi); düğme sayısı, kutu ve sekme kapandı mı."""
+    return {**(son or doldurma("kayit", None, None)), "kayit": {"zaman": _zaman(), **bilgi}}
+
+
 def simdi(sayfa: Sayfa) -> dict[str, Any]:
     """Portal sekmesinin O ANKİ yapısı: her çerçevede fatura formu varsa haritası, ana sayfanın kısa görünümü. Yalnız okur."""
     cerceveler = sayfa.cerceveler()

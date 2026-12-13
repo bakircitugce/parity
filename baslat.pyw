@@ -374,6 +374,7 @@ OZELLIK_ORTAMI = (("islem_mutabakati", "ISLEM_MUTABAKATI"),  # T-42 vadeli / kre
                   ("yeni_tasarim", "YENI_TASARIM"),  # T-207 yeni tasarım: taşınmış parçalar yeni görünüşle (yalnız ekran)
                   ("iade_modulu", "IADE_MODULU"),  # T-219 iade faturası modülü (yan menüde sekme)
                   ("iade_portal", "IADE_PORTAL"),  # T-220 hazır kalemi portaldaki forma Parity yazar (giriş ve "Kaydet" insanda)
+                  ("iade_toplu", "IADE_TOPLU"),  # T-223 toplu kesim: hazır faturaları art arda doldurur, taslak olarak kaydeder (gönderme insanda)
                   ("eksik_ekstre_taslagi", "EKSIK_EKSTRE_TASLAGI"),  # T-134 eksik ekstre e-posta taslağı
                   ("fotograf_zorunlu", "FOTOGRAF_ZORUNLU"),  # T-154 ilk girişte fotoğraf (yönetici hariç)
                   ("klasor_secici", "KLASOR_SECICI"))  # T-162 gün klasörünün yeri için "Klasör seç…" (Windows penceresi)

@@ -15,7 +15,9 @@ GET  /api/iade/portal/tani            son tanılama dosyası (sayfanın yapısı
 - Okuma: şirketi görebilen her oturumlu kişi. Yazma ve tanılama: hazırlayan ve yönetici.
 - Her yazma aynı işlemde denetim kaydına: iade_portal_acildi · iade_portal_dolduruldu · iade_portal_durdu · iade_portal_baslamadi ·
   iade_portal_kaydedildi · iade_portal_kayit_geri_alindi. Kayda değer GİRMEZ: referans, sonuç ve adım sayıları.
-- Parity "Kaydet"e basmaz; portala giriş yapmaz (robot.py).
+- Parity bu uçlarda "Kaydet"e basmaz; portala giriş yapmaz (robot.py). Toplu kesimde "Kaydet"e Parity basar: toplu_api.py (T-223).
+- "Kaydı belirsiz" kalem (toplu kesimde Parity "Kaydet"e bastı, sonucu doğrulanamadı — kayit.py) burada doldurulmaz ve "kaydedildi"
+  denemez: kişi kararını toplu_api.py'deki `kayit-karari` ile verir (portalın mesajını görerek).
 """
 
 from __future__ import annotations
@@ -38,6 +40,7 @@ from ...veritabani import baglanti
 from .. import gorunum, saklama
 from ..form import KurumSabitleri
 from . import kayit
+from .doldurucu import Sonuc
 from .robot import PortalHatasi, Robot
 
 yonlendirici = APIRouter()
@@ -86,13 +89,22 @@ def _hata(hata: PortalHatasi) -> UygulamaHatasi:
         return UygulamaHatasi(409, "iade_portal_form_dolu", "Portaldaki açık form dolu ve yeni form açılamadı")
     if hata.kod == "form_birden_cok":
         return UygulamaHatasi(409, "iade_portal_form_birden_cok", "Portalda birden çok boş fatura formu açık")
+    if hata.kod == "form_cok":
+        return UygulamaHatasi(409, "iade_portal_form_cok", "Portalda çok sayıda dolu form açık; yenisi açtırılmadı")
     if hata.kod == "mesgul":
         return UygulamaHatasi(409, "iade_portal_mesgul", "Parity şu anda başka bir formu dolduruyor")
     return UygulamaHatasi(500, "ic_hata", "Beklenmeyen bir hata oluştu")
 
 
-def _govde(robot: Robot, bag: psycopg.Connection, sirket: Sirket) -> dict[str, object]:
-    return {**robot.durum(sirket.id), "kayitlar": kayit.son_durumlar(bag, sirket.id)}
+def _govde(istek: Request, robot: Robot, bag: psycopg.Connection, sirket: Sirket) -> dict[str, object]:
+    """Portalın ekrana giden hâli. Toplu kesim açıksa (T-223): sonucu belirsiz kalan kayıt (portalın mesajıyla; öğrenilecek kalıp
+    gitmez) ve öğrenilmiş mesaj sayısı da; kapalıyken gövde T-220'dekinin aynısıdır."""
+    govde: dict[str, object] = {**robot.durum(sirket.id), "kayitlar": kayit.son_durumlar(bag, sirket.id)}
+    if istek.app.state.ayarlar.iade_toplu:
+        bekleyen = robot.kayit.bekleyen(sirket.id)
+        govde["bekleyen"] = {k: v for k, v in bekleyen.items() if k != "kalip"} if bekleyen else None
+        govde["mesajSayisi"] = len(kayit.taninan_mesajlar(bag, sirket.id))
+    return govde
 
 
 def _kalem(istek: Request, bag: psycopg.Connection, sirket: Sirket, referans: str) -> dict[str, object]:
@@ -108,9 +120,53 @@ def _kim(kullanici: Kullanici, istek: Request) -> dict[str, object]:
     return {"kullanici_id": kullanici.id, "kullanici_adi": kullanici.kullanici_adi, "adres": istemci_adresi(istek)}
 
 
+def hazir_form(istek: Request, bag: psycopg.Connection, sirket: Sirket, referans: str) -> tuple[dict[str, object], str]:
+    """Doldurulabilecek kalemin sunucunun kurduğu formu ve portaldaki son olayı. Hazır değilse, taslağı kaydedildiyse ya da kaydı
+    belirsizse 409 (aynı faturaya iki iade kesilmesin)."""
+    kalem = _kalem(istek, bag, sirket, referans)
+    form = kalem["form"]
+    if kalem["durum"] != "hazir" or not isinstance(form, dict):
+        raise UygulamaHatasi(409, "iade_portal_hazir_degil", "Bu kalem doldurulmaya hazır değil (durumu 'hazır' olmalı)")
+    son = kayit.son_olay(bag, sirket.id, referans)
+    if son == "kaydedildi":
+        raise UygulamaHatasi(409, "iade_portal_zaten_kaydedildi", "Bu kalemin taslağının portalda kaydedildiği bildirilmiş")
+    if son == "kayit_belirsiz":
+        raise UygulamaHatasi(409, "iade_portal_kayit_belirsiz", "Bu kalemde 'Kaydet'in sonucu belirsiz; önce portala bakıp karar verin")
+    return form, son
+
+
+def doldur_ve_yaz(robot: Robot, bag: psycopg.Connection, sirket: Sirket, kullanici: Kullanici, kim: dict[str, object], referans: str,
+                  form: dict[str, object], toplu: bool = False) -> Sonuc:
+    """Formu doldurtur; olayı ve denetim kaydını aynı işlemde yazar. Doldurma dakikalar sürebilir: o süre veritabanı işlemi açık
+    kalmaz. Başlayamazsa denetime yazar ve uç hatası atar. `toplu`: denetim kaydına toplu kesimden geldiği de yazılır."""
+    bag.commit()
+    nesne, ek = f"iade:{sirket.kod}:{referans}", ({"toplu": True} if toplu else {})
+    try:
+        sonuc = robot.doldur(sirket.id, referans, form, date.today())
+    except PortalHatasi as hata:
+        denetim.yaz(bag, "iade_portal_baslamadi", nesne=nesne, ayrinti={"kod": hata.kod, **ek}, **kim)
+        bag.commit()
+        raise _hata(hata) from None
+    durdu = sonuc.sonuc == "durdu"
+    kayit.ekle(bag, sirket.id, referans, "durdu" if durdu else "dolduruldu", sonuc.sonuc, kullanici.id)
+    denetim.yaz(bag, "iade_portal_durdu" if durdu else "iade_portal_dolduruldu", nesne=nesne,
+                ayrinti={"sonuc": sonuc.sonuc, "neden": sonuc.neden, "adimlar": dict(Counter(a.durum for a in sonuc.adimlar)), **ek}, **kim)
+    bag.commit()
+    return sonuc
+
+
+def doldurma_govdesi(referans: str, sonuc: Sonuc, form: dict[str, object]) -> dict[str, object]:
+    """Doldurmanın ekrana giden sonucu: adımlar ve portalda görülmesi gereken toplam (asıl faturadan)."""
+    alici = form["alici"]
+    return {"referans": referans, "sonuc": sonuc.sonuc, "neden": sonuc.neden,
+            "uyari": {k: str(v)[:300] for k, v in sonuc.ayrinti.items() if k in ("baslik", "metin")},
+            "adimlar": [a.disari() for a in sonuc.adimlar], "toplamlar": form["toplamlar"], "paraBirimi": form["paraBirimi"],
+            "unvan": alici["unvan"] if isinstance(alici, dict) else ""}
+
+
 @yonlendirici.get("/api/iade/portal", dependencies=[Depends(portal_acik)])
 def portal_durumu(istek: Request, sirket: Sirket = Depends(secili_sirket), bag: psycopg.Connection = Depends(baglanti)) -> dict[str, object]:
-    return _govde(robot_al(istek), bag, sirket)
+    return _govde(istek, robot_al(istek), bag, sirket)
 
 
 @yonlendirici.post("/api/iade/portal/ac", dependencies=[Depends(portal_acik)])
@@ -124,37 +180,17 @@ def portali_ac(istek: Request, kullanici: Kullanici = Depends(YAZAN), sirket: Si
         raise _hata(hata) from None
     denetim.yaz(bag, "iade_portal_acildi", nesne=f"sirket:{sirket.kod}", ayrinti={}, **_kim(kullanici, istek))
     bag.commit()
-    return _govde(robot, bag, sirket)
+    return _govde(istek, robot, bag, sirket)
 
 
 @yonlendirici.post("/api/iade/portal/doldur", dependencies=[Depends(portal_acik)])
 def portalda_doldur(govde: KalemIstegi, istek: Request, kullanici: Kullanici = Depends(YAZAN), sirket: Sirket = Depends(secili_sirket),
                     bag: psycopg.Connection = Depends(baglanti)) -> dict[str, object]:
     """Hazır kalemin değerlerini portaldaki açık (boş) forma yazar; sonuç adım adım döner. "Kaydet"e basılmaz."""
-    robot, kim = robot_al(istek), _kim(kullanici, istek)
-    kalem = _kalem(istek, bag, sirket, govde.referans)
-    form = kalem["form"]
-    if kalem["durum"] != "hazir" or not isinstance(form, dict):
-        raise UygulamaHatasi(409, "iade_portal_hazir_degil", "Bu kalem doldurulmaya hazır değil (durumu 'hazır' olmalı)")
-    if kayit.kaydedildi_mi(bag, sirket.id, govde.referans):
-        raise UygulamaHatasi(409, "iade_portal_zaten_kaydedildi", "Bu kalemin taslağının portalda kaydedildiği bildirilmiş")
-    bag.commit()  # doldurma dakikalar sürebilir: veritabanı işlemi o süre açık kalmasın
-    nesne = f"iade:{sirket.kod}:{govde.referans}"
-    try:
-        sonuc = robot.doldur(sirket.id, govde.referans, form, date.today())
-    except PortalHatasi as hata:
-        denetim.yaz(bag, "iade_portal_baslamadi", nesne=nesne, ayrinti={"kod": hata.kod}, **kim)
-        bag.commit()
-        raise _hata(hata) from None
-    durdu = sonuc.sonuc == "durdu"
-    kayit.ekle(bag, sirket.id, govde.referans, "durdu" if durdu else "dolduruldu", sonuc.sonuc, kullanici.id)
-    denetim.yaz(bag, "iade_portal_durdu" if durdu else "iade_portal_dolduruldu", nesne=nesne,
-                ayrinti={"sonuc": sonuc.sonuc, "neden": sonuc.neden, "adimlar": dict(Counter(a.durum for a in sonuc.adimlar))}, **kim)
-    bag.commit()
-    return {"referans": govde.referans, "sonuc": sonuc.sonuc, "neden": sonuc.neden,
-            "uyari": {k: str(v)[:300] for k, v in sonuc.ayrinti.items() if k in ("baslik", "metin")},
-            "adimlar": [a.disari() for a in sonuc.adimlar], "toplamlar": form["toplamlar"], "paraBirimi": form["paraBirimi"],
-            "unvan": form["alici"]["unvan"], **_govde(robot, bag, sirket)}
+    robot = robot_al(istek)
+    form, _ = hazir_form(istek, bag, sirket, govde.referans)
+    sonuc = doldur_ve_yaz(robot, bag, sirket, kullanici, _kim(kullanici, istek), govde.referans, form)
+    return {**doldurma_govdesi(govde.referans, sonuc, form), **_govde(istek, robot, bag, sirket)}
 
 
 @yonlendirici.post("/api/iade/portal/kaydedildi", dependencies=[Depends(portal_acik)])
@@ -163,12 +199,15 @@ def kaydedildi(govde: KalemIstegi, istek: Request, kullanici: Kullanici = Depend
     """Kişi taslağı portalda kaydettiğini bildirir: kalem bundan sonra yeniden doldurulmaz."""
     saklama.kilitle(bag, sirket.id)
     _kalem(istek, bag, sirket, govde.referans)
-    if kayit.kaydedildi_mi(bag, sirket.id, govde.referans):
+    son = kayit.son_olay(bag, sirket.id, govde.referans)
+    if son == "kaydedildi":
         raise UygulamaHatasi(409, "iade_portal_zaten_kaydedildi", "Bu kalemin taslağının portalda kaydedildiği bildirilmiş")
+    if son == "kayit_belirsiz":
+        raise UygulamaHatasi(409, "iade_portal_kayit_belirsiz", "Bu kalemde 'Kaydet'in sonucu belirsiz; önce portala bakıp karar verin")
     kayit.ekle(bag, sirket.id, govde.referans, "kaydedildi", "", kullanici.id)
     denetim.yaz(bag, "iade_portal_kaydedildi", nesne=f"iade:{sirket.kod}:{govde.referans}", ayrinti={}, **_kim(kullanici, istek))
     bag.commit()
-    return _govde(robot_al(istek), bag, sirket)
+    return _govde(istek, robot_al(istek), bag, sirket)
 
 
 @yonlendirici.post("/api/iade/portal/kayit-geri-al", dependencies=[Depends(portal_acik)])
@@ -181,7 +220,7 @@ def kaydi_geri_al(govde: KalemIstegi, istek: Request, kullanici: Kullanici = Dep
     kayit.ekle(bag, sirket.id, govde.referans, "geri_alindi", "", kullanici.id)
     denetim.yaz(bag, "iade_portal_kayit_geri_alindi", nesne=f"iade:{sirket.kod}:{govde.referans}", ayrinti={}, **_kim(kullanici, istek))
     bag.commit()
-    return _govde(robot_al(istek), bag, sirket)
+    return _govde(istek, robot_al(istek), bag, sirket)
 
 
 @yonlendirici.get("/api/iade/portal/tani", dependencies=[Depends(portal_acik)])

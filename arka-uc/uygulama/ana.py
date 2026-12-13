@@ -47,6 +47,7 @@ from .sabah import api as sabah_api  # T-135 sabah tek tuş: POST /api/gunler/{t
 from .sabah import durum_api as sabah_durum_api  # T-135 eki: GET /api/gunler/{tarih}/sabah, PUT /api/sabah/klasor (ayar kapalıyken 404)
 from .iade import api as iade_api  # T-219 iade faturası modülü: /api/iade (ayar IADE_MODULU kapalıyken 404)
 from .iade.portal import api as iade_portal_api  # T-220 portalı doldurma: /api/iade/portal (ayar IADE_PORTAL kapalıyken 404)
+from .iade.portal import toplu_api as iade_toplu_api  # T-223 toplu kesim: /api/iade/portal/toplu/kes (ayar IADE_TOPLU kapalıyken 404)
 from .arayuz_sunumu import arayuzu_bagla, etkin_marka_klasoru
 from .ayarlar import Ayarlar, ayarlari_oku
 from .gizlilik import gizli_ayikla
@@ -157,6 +158,7 @@ def uygulama_olustur(
     uygulama.include_router(sabah_durum_api.yonlendirici)
     uygulama.include_router(iade_api.yonlendirici)
     uygulama.include_router(iade_portal_api.yonlendirici)
+    uygulama.include_router(iade_toplu_api.yonlendirici)
     if ayar.arayuz_klasoru:  # T-40 masaüstü paketi: kapı yok, ekranı sunucu sunar (yakalayıcı yol en sonda; kutuda boş)
         arayuzu_bagla(uygulama, ayar.arayuz_klasoru, ayar.marka_klasoru)
     return uygulama

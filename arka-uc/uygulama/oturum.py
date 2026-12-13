@@ -162,4 +162,6 @@ def oturum_govdesi(kullanici: Kullanici, ayar: Ayarlar) -> dict[str, object]:
         govde["iadeModulu"] = True
         if ayar.iade_portal:  # T-220: "Portalda doldur" yalnız bu varsa çizilir (modül de açık olmalı); kapalıyken alan HİÇ yok
             govde["iadePortal"] = True
+            if ayar.iade_toplu:  # T-223: "Toplu kesim" yalnız bu varsa çizilir (modül ve portal da açık olmalı); kapalıyken alan HİÇ yok
+                govde["iadeToplu"] = True
     return govde

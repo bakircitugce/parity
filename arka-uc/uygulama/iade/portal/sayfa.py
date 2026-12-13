@@ -5,7 +5,7 @@ Portal sekmesi (T-220) — açık bir tarayıcı sekmesine bağlanır, içindeki
 Portalın fatura formu ana sayfanın içindeki ayrı bir çerçevede açılır; betik doğru çerçevede çalışmazsa formu göremez. Bu yüzden
 her çerçevenin kendi "çalışma ortamı" izlenir (tarayıcı bunları olay olarak bildirir) ve komut istenen ortama gönderilir.
 
-- Betik sayfaya KALICI bir şey bırakmaz: her komutta yardımcı (yardimci.js + izgara.js + iade_satiri.js + harita.js) tek bir kapalı işlevin içinde gönderilir,
+- Betik sayfaya KALICI bir şey bırakmaz: her komutta yardımcı (yardimci.js + izgara.js + iade_satiri.js + kaydet.js + harita.js) tek bir kapalı işlevin içinde gönderilir,
   iş bitince geriye yalnız dönen değer kalır. Portalın kendi değişkenlerine dokunulmaz.
 - Sayfa tarayıcı uyarısı (alert / confirm) açarsa betik orada bekler; komut `tarayici_uyarisi` ile kesilir, pencere İNSANA kalır —
   Parity uyarıyı kendisi kapatmaz (ne dediğini insan görmeli).
@@ -22,7 +22,7 @@ from typing import Any
 from .cdp import Cdp, CdpHatasi, WebSoket
 
 _KLASOR = Path(__file__).parent
-_BETIKLER = ("yardimci.js", "izgara.js", "iade_satiri.js", "harita.js")
+_BETIKLER = ("yardimci.js", "izgara.js", "iade_satiri.js", "kaydet.js", "harita.js")
 
 
 def betik_kaynagi() -> str:
@@ -45,6 +45,7 @@ class Sayfa:
     """Bir sekmeye açık bağlantı. İş bitince `kapat` — bağlantı açık kaldıkça başka araç (DevTools) aynı sekmeyi izleyebilir, sorun olmaz."""
 
     def __init__(self, ws_adresi: str, sure: float = 10.0) -> None:
+        self.adres = ws_adresi  # aynı sekmeye yeniden bağlanmak için (kayit_isi.py)
         self._cdp = Cdp(WebSoket(ws_adresi, sure))
         self._ortamlar: dict[int, str] = {}  # ortam numarası → çerçeve kimliği (yalnız çerçevenin asıl ortamı)
         self._uyari: str | None = None

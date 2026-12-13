@@ -28,7 +28,8 @@ _YALNIZ_OKUNUR = ("sema_gocleri", "kurulum")
 # İade faturası modülü (T-219, göç 0035): yüklenen SAP dökümü ve fatura XML'i; listeden çıkarma da ayrı satırdır, belge silinmez.
 _YALNIZ_EKLENIR = ("denetim_kaydi", "dosya", "geri_gonderme", "mutabakat", "onay", "islem_listesi", "islem_mutabakati", "islem_beyani",
                    "talimat_eslesme", "islem_doviz",
-                   "gun_yeniden_acma", "iade_belge", "iade_belge_kaldirma", "iade_portal_olay")
+                   "gun_yeniden_acma", "iade_belge", "iade_belge_kaldirma", "iade_portal_olay",
+                   "iade_portal_mesaj")  # T-223 (göç 0037): portalın "kaydedildi" mesajının kişinin öğrettiği kalıbı
 
 
 class YetkiHatasi(RuntimeError):
