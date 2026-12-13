@@ -28,8 +28,12 @@ function dugmeYok(b) { return hata(b.denenen.some(function (d) { return d.sayi >
 // Bölümü hazırlar: alanlar zaten görünürse (ya da bölümü açınca görünüyorsa) `alan`; değilse tablonun "Satır Ekle"sine basar ve
 // ne olduğuna bakar — tabloya yeni satır geldiyse `satir` (kaydının kimliğiyle), alanlar göründüyse `pencere`.
 KOMUT.iade_ac = async function (a) {
-  var f = E.getCmp(a.alan);
-  if (f && !kapaliPencerede(f)) { ac(f); if (gorunenAlan(a.alan)) return { tamam: true, yol: 'alan' }; }
+  var f = E.getCmp(a.alan), tarih = a.tarih ? E.getCmp(a.tarih) : null;
+  var alanlarGorunur = function () {
+    return gorunenAlan(a.alan) || (tarih && gorunenAlan(a.tarih));
+  };
+  if (f && !kapaliPencerede(f)) { ac(f); if (alanlarGorunur()) return { tamam: true, yol: 'alan' }; }
+  if (tarih && !kapaliPencerede(tarih)) { ac(tarih); if (alanlarGorunur()) return { tamam: true, yol: 'alan' }; }
   var g = izgaraBul(a.izgara, true); if (!g.c) return izgaraYok(g);
   var grid = g.c, u = uyari(grid); if (u) return hata('pencere', u);
   ac(grid);
@@ -48,13 +52,23 @@ KOMUT.iade_ac = async function (a) {
       await sakin(a.sure);
       return Object.assign({ tamam: true, yol: 'satir', kayit: yeni[0].id }, bilgi);
     }
-    if (gorunenAlan(a.alan)) return Object.assign({ tamam: true, yol: 'pencere' }, bilgi);
+    if (alanlarGorunur()) return Object.assign({ tamam: true, yol: 'pencere' }, bilgi);
   }
   return hata('iade_acilmadi', { dugme: bilgi.dugme });
 };
 
 // Tarihi ya da numarayı yazar: satır düzeninde (kayit verilmiş) tablonun hücresine, öteki iki düzende kimlikli alana.
-KOMUT.iade_yaz = function (a) { return a.kayit != null ? KOMUT.hucre(a) : KOMUT.yaz(a); };
+KOMUT.iade_yaz = function (a) {
+  var alanKimligi = null;
+  if (a.bul) {
+    for (var i = 0; i < a.bul.length; i++) {
+      if (a.bul[i].id) { alanKimligi = a.bul[i].id; break; }
+    }
+  }
+  var alan = alanKimligi ? E.getCmp(alanKimligi) : null;
+  if (alan && gorunenAlan(alanKimligi) && !alan.readOnly && !alan.disabled) return KOMUT.yaz(a);
+  return a.kayit != null ? KOMUT.hucre(a) : KOMUT.yaz(a);
+};
 
 // Satırı tabloya ekletir. Satır düzeninde satır zaten tablodadır (açık düzenleme tamamlanır); öteki ikisinde onay düğmesine basılır
 // ve tabloya yeni kaydın girmesi beklenir (tablo bulunamazsa kısa bir bekleme — sonucu `iadeListesi` adımı doğrular).

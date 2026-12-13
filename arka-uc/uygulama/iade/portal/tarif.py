@@ -41,7 +41,7 @@ BOS_OLMALI = ("txtVKN", "txtiadeFaturaid")  # doldurmaya başlarken dolu olmamal
 IZGARA = [{"basliklar": ["miktar", "birim fiyat"]}, {"basliklar": ["miktar"]}, {"enAz": 25}]
 # Tablonun KENDİ "Satır Ekle" düğmesi (`icinde`): sayfada aynı yazılı dört düğme var (şirket tanıtıcıları, iade edilen fatura, mal /
 # hizmet, vergi ara toplamları). Tablonun içinde bulunamazsa sayfada TEK olan aynı yazılı düğme (birden çoksa seçilmez).
-SATIR_DUGMESI = [{"tur": "dugme", "etiket": "^(satir ekle|yeni satir)$", "icinde": True}, {"tur": "dugme", "etiket": "satir ekle"},
+SATIR_DUGMESI = [{"id": "btnAddIadeFatura"}, {"tur": "dugme", "etiket": "^(satir ekle|yeni satir)$", "icinde": True}, {"tur": "dugme", "etiket": "satir ekle"},
                  {"tur": "dugme", "etiket": "^(ekle|yeni)$", "icinde": True},
                  {"tur": "dugme", "simge": "add|ekle|plus|new", "icinde": True, "zayif": True}]
 IADE_NO, IADE_TARIH = "txtiadeFaturaid", "dfIadeFaturaIssueDate"  # portalın kalıcı kimlikleri: formdaki alan ya da tablonun düzenleyicisi
@@ -163,7 +163,7 @@ def _iade(form: dict[str, Any]) -> list[Adim]:
     ortak = {"izgara": IADE_IZGARA, "form": FORM_KIMLIGI}
     tarih, no = form["asilFaturaTarihi"], form["asilFaturaNo"]
     return [
-        Adim("iadeBolumu", "iade_ac", {"alan": IADE_NO, "dugme": SATIR_DUGMESI, **ortak}, grup="iade"),
+        Adim("iadeBolumu", "iade_ac", {"alan": IADE_NO, "tarih": IADE_TARIH, "dugme": SATIR_DUGMESI, **ortak}, grup="iade"),
         Adim("asilFaturaTarihi", "iade_yaz", {"bul": [{"id": IADE_TARIH}], "kolon": [{"baslik": "tarih"}], "tur": "tarih", "deger": tarih, **ortak},
              beklenen=tarih, olcut="tarih", grup="iade", atla="" if tarih else "asilda_yok"),
         Adim("asilFaturaNo", "iade_yaz", {"bul": [{"id": IADE_NO}], "kolon": [{"baslik": "^fatura no$"}], "tur": "metin", "deger": no, **ortak},
