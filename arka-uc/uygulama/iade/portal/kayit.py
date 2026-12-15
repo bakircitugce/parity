@@ -8,7 +8,9 @@ Bir kalemin (şirket + SAP referansı) portaldaki hâli SON olayından okunur:
                    "kaydedilmiş" (→ kaydedildi) ya da "kaydedilmemiş" (→ kaydedilmedi) diyene kadar yeniden DOLDURULMAZ.
   kaydedilmedi   → "Kaydet"ten sonra kişi "kaydedilmedi" dedi ya da Parity son anda basmadı (T-223). Kilitli değil (tek tek doldurulabilir)
                    ama toplu kesime ALINMAZ: form portalda dolu kalmış olabilir, kişi elle kaydedip söylemeyi unutursa mükerrer olmasın.
-  geri_alindi    → o bilgi geri alındı: kalem yeniden doldurulabilir (ekranda iz kalmaz; kayıt tabloda durur)
+  geri_alindi    → o bilgi geri alındı: kalem yeniden doldurulabilir (ekranda iz kalmaz; kayıt tabloda durur). İki yoldan yazılır:
+                   "portalda kaydettim" geri alınınca (api.py) ya da kişi daha önce doldurulmuş faturanın taslağı olmadığını söyleyip
+                   onu toplu kesime yeniden aldığında (T-225, toplu_api.py `siraya-al`); hangisi olduğu denetim kaydındadır.
   dolduruldu / durdu → son doldurma denemesi ve sonucu (tamam · kontrol · eksik · durdu)
 Forma yazılan değerler SAKLANMAZ. Kaydetme (commit) ve denetim kaydı çağıranın işidir (api.py, toplu_api.py) — aynı işlemde.
 

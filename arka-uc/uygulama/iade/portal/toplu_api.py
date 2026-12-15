@@ -8,10 +8,15 @@ POST /api/iade/portal/toplu/kes     {referans}: bir faturayı keser — doldurur
 POST /api/iade/portal/kayit-karari  {referans, kaydedildi, ogren}: "Kaydet"ten sonra sonucu belirsiz kalan faturada kişinin kararı:
                                     kaydedilmiş (istenirse portalın o mesajı bundan sonra "kaydedildi" sayılır) ya da kaydedilmemiş.
                                     Portalı doldurma açıkken çalışır: toplu kesim sonradan kapatılsa da belirsiz kalan kayıt çözülebilsin.
+POST /api/iade/portal/toplu/siraya-al {referanslar}: daha önce doldurulmuş ama kaydedildiği bildirilmemiş faturaları toplu kesime YENİDEN
+                                    alır (T-225; Tuğçe 14.12.2026: "hazır 2 fatura var, 'Toplu kesimi başlat' pasif"). Kişi portalda
+                                    Taslaklar'a bakıp bu faturaların taslağı OLMADIĞINI söyler; Parity bunu "geri alındı" diye yazar.
 
 Kurallar:
 - Toplu kesime yalnız portalda hiç işlem görmemiş hazır fatura girer (son olayı yok ya da "geri alındı"). Daha önce doldurulmuş ama
-  kaydedildiği bildirilmemiş fatura ALINMAZ: kişi portalda elle kaydetmiş olabilir (mükerrer iade olmasın) — Ayrıntı'dan tek tek bakılır.
+  kaydedildiği bildirilmemiş fatura KENDİLİĞİNDEN ALINMAZ: kişi portalda elle kaydetmiş olabilir (mükerrer iade olmasın). Kişi taslağın
+  olmadığını söylerse sıraya yeniden girer (siraya-al): yalnız son olayı dolduruldu / durdu / kaydedilmedi olan HAZIR fatura; taslağı
+  kaydedilmiş ya da kaydı belirsiz fatura hiçbir zaman (biri geçersizse hiçbiri yazılmaz).
 - "Kaydet"e yalnız az önce doldurulan ve BÜTÜN adımları doğrulanan formda basılır (kayit_isi.py, kaydedici.py).
 - Basmadan HEMEN önce "kayıt belirsiz" yazılır ve kaydedilir (commit): süreç o an ölse de fatura kilitli kalır.
 - Portalın mesajı TANINIRSA fatura "kaydedildi (Parity)" olur. Tanınmazsa, portal soru sorduysa, mesaj çıkmadıysa ya da bağlantı
@@ -22,6 +27,8 @@ Kurallar:
 
 from __future__ import annotations
 
+from typing import Annotated
+
 import psycopg
 from fastapi import APIRouter, Depends, Request
 from pydantic import BaseModel, Field
@@ -31,7 +38,8 @@ from ...hatalar import UygulamaHatasi
 from ...kullanicilar import Kullanici
 from ...sirketler import Sirket, secili_sirket
 from ...veritabani import baglanti
-from .. import saklama
+from .. import gorunum, saklama
+from ..form import KurumSabitleri
 from . import kayit
 from .api import YAZAN, KalemIstegi, _govde, _kalem, _kim, doldur_ve_yaz, doldurma_govdesi, hazir_form, portal_acik, robot_al
 from .kaydedici import Baslamadi
@@ -44,6 +52,13 @@ class KararIstegi(BaseModel):
     referans: str = Field(min_length=1, max_length=64)
     kaydedildi: bool
     ogren: bool = False
+
+
+class SiraIstegi(BaseModel):
+    referanslar: list[Annotated[str, Field(min_length=1, max_length=64)]] = Field(min_length=1, max_length=500)
+
+
+SIRAYA_ALINIR = ("dolduruldu", "durdu", "kaydedilmedi")  # T-225: kişi "taslağı yok" derse toplu kesime yeniden girebilen son olaylar
 
 
 def toplu_acik(istek: Request) -> None:
@@ -118,3 +133,28 @@ def kayit_karari(govde: KararIstegi, istek: Request, kullanici: Kullanici = Depe
     bag.commit()
     robot.kayit.bitir(sirket.id, govde.referans, govde.kaydedildi)
     return _govde(istek, robot, bag, sirket)
+
+
+@yonlendirici.post("/api/iade/portal/toplu/siraya-al", dependencies=[Depends(toplu_acik)])
+def siraya_al(govde: SiraIstegi, istek: Request, kullanici: Kullanici = Depends(YAZAN), sirket: Sirket = Depends(secili_sirket),
+              bag: psycopg.Connection = Depends(baglanti)) -> dict[str, object]:
+    """Daha önce doldurulmuş faturaları toplu kesime yeniden alır (T-225): kişi portalda taslaklarının OLMADIĞINI söyledi. Her biri hazır
+    olmalı ve son olayı dolduruldu / durdu / kaydedilmedi olmalı; biri bile uymuyorsa hiçbiri yazılmaz (409). Her fatura için "geri
+    alındı" olayı ve denetim kaydı (önceki olayıyla) — aynı işlemde."""
+    saklama.kilitle(bag, sirket.id)
+    calisma = gorunum.govde(saklama.gecerli(bag, sirket.id), KurumSabitleri.ayardan(istek.app.state.ayarlar))
+    kalemler = {k["referans"]: k for k in calisma["kalemler"]}  # type: ignore[union-attr]
+    durumlar = kayit.son_durumlar(bag, sirket.id)
+    referanslar = list(dict.fromkeys(govde.referanslar))
+    for referans in referanslar:
+        if referans not in kalemler:
+            raise UygulamaHatasi(404, "iade_kalem_yok", "Bu referans şirketin iade listesinde yok")
+        if kalemler[referans]["durum"] != "hazir" or durumlar.get(referans, {}).get("olay") not in SIRAYA_ALINIR:
+            raise UygulamaHatasi(409, "iade_portal_siraya_alinamaz",
+                                 "Bu fatura toplu kesime yeniden alınamaz: hazır değil, hiç doldurulmamış, taslağı kaydedilmiş ya da kaydı belirsiz")
+    kim = _kim(kullanici, istek)
+    for referans in referanslar:
+        kayit.ekle(bag, sirket.id, referans, "geri_alindi", "", kullanici.id)
+        denetim.yaz(bag, "iade_portal_toplu_siraya_alindi", nesne=f"iade:{sirket.kod}:{referans}", ayrinti={"onceki": durumlar[referans]["olay"]}, **kim)
+    bag.commit()
+    return _govde(istek, robot_al(istek), bag, sirket)

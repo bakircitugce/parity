@@ -1,6 +1,6 @@
 # Parity — başlatma
 
-Sürüm: bkz. `surum.txt` (bu sürüm: `0.1.0-20261213.1950` — İade faturasında: toplu kesimin düzeltmesi (iade satırı, senaryo); önceki sürümlerin her şeyi içinde).
+Sürüm: bkz. `surum.txt` (bu sürüm: `0.1.0-20261215.1353` — İade faturasında: daha önce doldurulmuş faturayı toplu kesime yeniden alma; önceki sürümlerin her şeyi içinde).
 
 ## İlk kez (bir kere)
 1. PyCharm → alttaki **Terminal** → şu iki satır (her birinden sonra Enter):
@@ -25,7 +25,16 @@ Sürüm: bkz. `surum.txt` (bu sürüm: `0.1.0-20261213.1950` — İade faturası
 Program klasörünü elle değiştirmek `git pull`'u bozar. O zaman: Parity'yi kapatın → Terminal: `cd C:\Parity` → `ren uygulama uygulama_eski_20261120`
 (eski klasör silinmez, kenarda durur) → yukarıdaki `git clone` satırı → `C:\Parity\uygulama\Parity.cmd`. Verileriniz (`C:\Parity\veri`) yerinde kalır, şifreniz değişmez.
 
-## Bu sürümde yeni (13 Aralık 2026 akşam) — toplu kesimin düzeltmesi
+## Bu sürümde yeni (15 Aralık 2026) — toplu kesime yeniden alma
+- **"Toplu kesimi başlat" kapalıydı** çünkü hazır faturalar daha önce bir kez portalda doldurulmuştu: Parity, aynı fatura iki kez kesilmesin
+  diye böyle faturaları toplu kesime kendiliğinden almaz. Şimdi Toplu kesim bölümünde **"Toplu kesime alınmayan faturalar"** listesi var.
+- Nasıl: portalda **Taslaklar**'a bakın. Faturanın taslağı **VARSA** faturanın Ayrıntı'sından **"Portalda kaydettim"** deyin. Taslağı
+  **YOKSA** portalda o faturanın açık kalmış formunu kapatın, listedeki kutuyu işaretleyin (**"Taslaklar'a baktım: taslağı yok"**) ve
+  **Sıraya al** (ya da **Hepsini sıraya al**) deyin. Sonra **Toplu kesimi başlat**.
+- Önceki sürümle portalda "İadeye konu olan fatura" tablosu boş kaldıysa: bu sürümde (13 Aralık akşamki düzeltme dahil) yeniden deneyin.
+  Yine boş kalırsa ekran görüntüsü + **Tanılama dosyasını indir** → iletin.
+
+## Önceki (13 Aralık 2026 akşam) — toplu kesimin düzeltmesi
 - Toplu kesim ilk faturada **"İadeye konu olan fatura" bölümünde** duruyordu ("birden çok düğme var"). Düzeldi: Parity o bölümün kendi
   **Satır Ekle**'sini buluyor; asıl faturanın **tarihi ve numarası** satıra kendiliğinden yazılıyor.
 - **Senaryo:** Parity **Temel Fatura**'yı seçer. Portal onu sonradan değiştirirse yeniden seçer; en sonda bir kez daha bakar — Temel Fatura
