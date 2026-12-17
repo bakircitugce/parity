@@ -147,7 +147,12 @@ def karar(adim: Adim, c: dict[str, Any]) -> tuple[str, str, str]:
         durum = "tamam" if okunan.strip() == "" else "uyusmuyor"
     elif olcut == "bir":
         sayi = int(c.get("sayi", 0))
-        durum, neden = ("tamam", "") if sayi == 1 else (("kontrol", "listede_gorulmedi") if sayi == 0 else ("uyusmuyor", "listede_birden_cok"))
+        if sayi == 1:
+            durum, neden = "tamam", ""
+        elif sayi == 0:
+            durum, neden = "uyusmuyor", "listede_gorulmedi"
+        else:
+            durum, neden = "uyusmuyor", "listede_birden_cok"
         gosterilen = ""
     elif olcut == "try":
         metin = kat(f"{okunan} {c.get('ham', '')}")
