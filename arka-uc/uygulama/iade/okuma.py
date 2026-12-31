@@ -12,7 +12,9 @@
 
 from __future__ import annotations
 
+import io
 import logging
+import zipfile
 
 from ..dosya_turu import bicim_bul
 from ..okuyucular.tablo import OkumaHatasi
@@ -22,6 +24,7 @@ from .saklama import Belge
 
 _gunluk = logging.getLogger("parity.iade")
 _BOM = b"\xef\xbb\xbf"
+_XML_BOMLARI = (b"\xff\xfe\x00\x00", b"\x00\x00\xfe\xff", b"\xff\xfe", b"\xfe\xff")
 
 
 class BelgeHatasi(ValueError):
@@ -34,8 +37,33 @@ class BelgeHatasi(ValueError):
 
 
 def _xml_mi(icerik: bytes) -> bool:
-    bas = icerik[:200].removeprefix(_BOM).lstrip()
-    return bas.startswith(b"<")
+    bas = icerik[:1000]
+    for bom in _XML_BOMLARI:
+        if bas.startswith(bom):
+            try:
+                kodlama = "utf-32" if bom in (b"\xff\xfe\x00\x00", b"\x00\x00\xfe\xff") else "utf-16"
+                metin = bas[len(bom):].decode(kodlama)
+                return metin.lstrip().startswith("<")
+            except UnicodeDecodeError:
+                return False
+    return bas.removeprefix(_BOM).lstrip().startswith(b"<")
+
+
+def icerigi_normalize(icerik: bytes) -> bytes:
+    """Tek bir XML taşıyan ZIP'i içindeki XML olarak işler; diğer dosyalara dokunmaz."""
+    if not icerik.startswith(b"PK"):
+        return icerik
+    try:
+        with zipfile.ZipFile(io.BytesIO(icerik)) as arsiv:
+            adaylar = [
+                arsiv.read(ad)
+                for ad in arsiv.namelist()
+                if not arsiv.getinfo(ad).is_dir() and ad.lower().endswith(".xml")
+            ]
+    except (zipfile.BadZipFile, OSError):
+        return icerik
+    xmller = [aday for aday in adaylar if _xml_mi(aday)]
+    return xmller[0] if len(xmller) == 1 else icerik
 
 
 def sap_oku(icerik: bytes) -> sap_dokumu.SapDokumu:

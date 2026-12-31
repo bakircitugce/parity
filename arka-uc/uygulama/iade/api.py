@@ -71,6 +71,7 @@ def belge_yukle(
     """Tek belgeyi alır: yeni ise 201, aynı içerik geçerli listedeyse 200 ve `tekrar: true`."""
     boyutu_denetle(icerik, istek.app.state.ayarlar.dosya_en_cok_mb)
     veri = icerik or b""
+    veri = okuma.icerigi_normalize(veri)
     ad, adres = dosya_adi(istek), istemci_adresi(istek)
     kim = {"kullanici_id": kullanici.id, "kullanici_adi": kullanici.kullanici_adi, "adres": adres}
     try:
